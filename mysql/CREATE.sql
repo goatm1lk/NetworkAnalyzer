@@ -18,6 +18,27 @@ CREATE TABLE IF NOT EXISTS packets (
     KEY idx_captured_at (captured_at)
 ) ENGINE=InnoDB;
 
+-- Aggregated packet statistics, grouped by second and interface.
+CREATE TABLE IF NOT EXISTS traffic_stats (
+    window_start DATETIME NOT NULL,
+    iface        VARCHAR(255) NOT NULL,
+    proto        VARCHAR(8) NOT NULL,
+    transport    VARCHAR(8) NOT NULL DEFAULT 'Other',
+    packets      BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    bytes        BIGINT UNSIGNED NOT NULL DEFAULT 0,
+
+    PRIMARY KEY (window_start, iface, proto, transport),
+    KEY idx_iface_window (iface, window_start),
+    KEY idx_window (window_start)
+) ENGINE=InnoDB;
+
+-- Tracks how far each analytics worker has processed the packets table.
+CREATE TABLE IF NOT EXISTS analytics_state (
+    consumer       VARCHAR(64) NOT NULL PRIMARY KEY,
+    last_packet_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    updated_at     DATETIME(6) NOT NULL
+) ENGINE=InnoDB;
+
 -- Add more indexes (e.g. on src, dst) only when you actually query by them;
 -- every extra index slows down inserts.
 

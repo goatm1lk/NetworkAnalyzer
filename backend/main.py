@@ -1,31 +1,35 @@
-# main.py
+
 import threading
 
-from trackBandwidth import track_all_bandwidth
 from sniffer import start_continuous_capture, get_capture_interfaces
-
-
-def bandwidth_loop():
-    """Repeats your existing 5-second bandwidth sample forever in the background."""
-    while True:
-        try:
-            history = track_all_bandwidth(interval_seconds=1, duration_seconds=5)
-            print(history)  # swap for a DB insert later if you want it stored too
-        except Exception as e:
-            print(f"[ERROR] Bandwidth tracking failed: {e}")
+from trafficAnalytics import run_analytics
 
 
 def main():
     interfaces = get_capture_interfaces()
     print(f"Found interfaces to monitor: {interfaces}")
 
-    # Background thread: dies automatically when the program exits.
-    threading.Thread(target=bandwidth_loop, daemon=True).start()
+    analytics_stop = threading.Event()
 
-    # Blocks until Ctrl+C, then stops the sniffers and flushes the DB queue.
-    start_continuous_capture(interfaces)
+    analytics_thread = threading.Thread(
+        target=run_analytics,
+        args=(analytics_stop,),
+        name="TrafficAnalytics",
+        daemon=False,
+    )
 
-    print("\n[COMPLETE] Capture stopped.")
+    analytics_thread.start()
+
+    try:
+        start_continuous_capture(interfaces)
+
+    finally:
+        print("[SHUTDOWN] Stopping analytics worker...")
+
+        analytics_stop.set()
+        analytics_thread.join()
+
+        print("[COMPLETE] NetworkAnalyzer stopped.")
 
 
 if __name__ == "__main__":
