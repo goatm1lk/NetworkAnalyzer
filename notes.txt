@@ -1,0 +1,15 @@
+
+Things to note: 
+
+1. When capturing the destination owner, it logs the call to the RDAP service identifying the IP address. 
+
+
+Feedback loop. If MySQL is reachable over a captured interface, every insert is itself a packet that gets captured and inserted. The BPF filter not port 3306 prevents that. If your DB is on localhost, the traffic goes over loopback, which you’re already skipping.
+
+Table growth. Storing every packet on every interface adds up quickly. Pick a retention window and run the chunked DELETE from schema.sql on a schedule. If you mostly care about who talks to whom and how much, aggregating into per-minute flow rows (src, dst, port, bytes, packets) would shrink the data a lot.
+
+Python’s GIL. Threads are fine for a home network. If you ever sustain tens of thousands of packets per second, the next step is a process per interface. Each process would need its own DB connection, or you’d pass rows over a multiprocessing.Queue.
+
+Interface names on Windows. These show up as \Device\NPF_{GUID}, which is hard to read in queries. If you want friendly names like “Ethernet”, look them up via scapy.all.conf.ifaces and store that in iface instead.
+
+Indexes. I only indexed captured_at. Add indexes on src or dst once you know your queries, since each one slows down inserts.
