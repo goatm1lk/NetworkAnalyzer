@@ -1,0 +1,15 @@
+```env
+# MySQL Database Configuration
+DB_HOST=127.0.0.1
+DB_PORT=3306
+DB_USER=
+DB_PASSWORD=
+DB_NAME=network_capture
+
+# Local IP addresses belonging to the monitored machine/network
+# Comma-separated, no spaces required
+sources=
+
+# NetworkAnalyzer capture interfaces
+CAPTURE_INTERFACES=
+```
