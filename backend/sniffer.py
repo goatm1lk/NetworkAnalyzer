@@ -144,72 +144,63 @@ def parse_packet(pkt, iface):
         owner,
         vlan_id
     )
+
 def extract_dns_records(pkt):
     """Extract IPv4 and IPv6 address mappings from DNS responses."""
-
     if DNS not in pkt:
         return []
 
     dns = pkt[DNS]
 
-    # Ignore queries and responses without answers.
     if dns.qr != 1 or not dns.ancount:
         return []
 
     observed_at = datetime.fromtimestamp(
-        float(pkt.time),
-        tz=timezone.utc
+        float(pkt.time), tz=timezone.utc
     ).replace(tzinfo=None)
 
     records = []
-    answer = dns.an
 
-    for _ in range(int(dns.ancount)):
-        if not isinstance(answer, DNSRR):
-            break
+    for answer in dns.an:
+        record_type = {1: "A", 28: "AAAA"}.get(answer.type)
 
-        record_type = {
-            1: "A",
-            28: "AAAA",
-        }.get(answer.type)
+        # Ignore CNAME, HTTPS/SVCB, and other record types for now.
+        if not record_type:
+            continue
 
-        if record_type:
-            try:
-                raw_domain = answer.rrname
+        try:
+            raw_domain = answer.rrname
 
-                if isinstance(raw_domain, bytes):
-                    domain = raw_domain.decode(
-                        "utf-8", errors="replace"
-                    )
-                else:
-                    domain = str(raw_domain)
+            if isinstance(raw_domain, bytes):
+                domain = raw_domain.decode("utf-8", errors="replace")
+            else:
+                domain = str(raw_domain)
 
-                domain = domain.rstrip(".").lower()
+            domain = domain.rstrip(".").lower()
 
-                raw_ip = answer.rdata
+            raw_ip = answer.rdata
 
-                if isinstance(raw_ip, bytes):
-                    raw_ip = raw_ip.decode("ascii")
+            if isinstance(raw_ip, bytes):
+                raw_ip = raw_ip.decode("ascii")
 
-                ip_address = str(ipaddress.ip_address(raw_ip))
-                ttl = int(answer.ttl)
+            ip_address = str(ipaddress.ip_address(raw_ip))
+            ttl = int(answer.ttl)
 
-                if domain:
-                    records.append((
-                        domain,
-                        ip_address,
-                        record_type,
-                        ttl,
-                        observed_at,
-                        observed_at,
-                    ))
+            if domain:
+                records.append((
+                    domain,
+                    ip_address,
+                    record_type,
+                    ttl,
+                    observed_at,
+                    observed_at,
+                ))
 
-            except (ValueError, TypeError, UnicodeError):
-                pass
-
-        answer = answer.payload
+        except (ValueError, TypeError, UnicodeError, AttributeError):
+            continue
 
     return records
+
 def make_callback(iface):
     """Each interface gets its own callback so we know where a packet came from."""
 
