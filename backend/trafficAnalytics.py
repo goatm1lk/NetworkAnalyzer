@@ -35,24 +35,22 @@ def process_batch(conn, rows, last_packet_id):
     aggregates = defaultdict(lambda: {"packets": 0, "bytes": 0})
 
     for row in rows:
-        packet_id, captured_at, iface, proto, transport, length = row
+        packet_id, captured_at, iface, proto, transport, length, vlan_id = row
 
-        # Normalize timestamps to one-second windows.
         window_start = captured_at.replace(microsecond=0)
 
-        # MySQL unique keys handle NULL differently, so normalize
-        # missing transport protocols to a regular string.
         transport = transport or "Other"
+        vlan_id = vlan_id or 0
 
-        key = (window_start, iface, proto, transport)
+        key = (window_start, iface, proto, transport, vlan_id)
 
         aggregates[key]["packets"] += 1
         aggregates[key]["bytes"] += length
 
     insert_sql = """
         INSERT INTO traffic_stats
-            (window_start, iface, proto, transport, packets, bytes)
-        VALUES (%s, %s, %s, %s, %s, %s)
+            (window_start, iface, proto, transport, vlan_id, packets, bytes)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
         ON DUPLICATE KEY UPDATE
             packets = packets + VALUES(packets),
             bytes = bytes + VALUES(bytes)
@@ -64,11 +62,17 @@ def process_batch(conn, rows, last_packet_id):
             iface,
             proto,
             transport,
+            vlan_id,
             totals["packets"],
             totals["bytes"],
         )
-        for (window_start, iface, proto, transport), totals
-        in aggregates.items()
+        for (
+            window_start,
+            iface,
+            proto,
+            transport,
+            vlan_id,
+        ), totals in aggregates.items()
     ]
 
     with conn.cursor() as cursor:
@@ -123,11 +127,8 @@ def run_analytics(stop_event):
                     cursor.execute(
                         """
                         SELECT id, captured_at, iface, proto,
-                               transport, length
+                        transport, length, vlan_id
                         FROM packets
-                        WHERE id > %s
-                        ORDER BY id
-                        LIMIT %s
                         """,
                         (last_packet_id, BATCH_SIZE),
                     )

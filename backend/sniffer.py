@@ -13,7 +13,7 @@ import pymysql
 from scapy.all import AsyncSniffer, get_if_list
 from scapy.layers.inet import IP, TCP, UDP, ICMP
 from scapy.layers.inet6 import IPv6
-from scapy.layers.l2 import ARP
+from scapy.layers.l2 import ARP, Dot1Q
 from identify import identify_ip
 from scapy.layers.dns import DNSQR
 
@@ -48,8 +48,8 @@ MAX_BUFFER = 50_000
 INSERT_SQL = """
     INSERT INTO packets
         (captured_at, iface, proto, transport, src, dst,
-         src_port, dst_port, length, owner)
-    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+         src_port, dst_port, length, owner, vlan_id)
+    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
 """
 
 db_queue: "queue.Queue[tuple | None]" = queue.Queue(maxsize=QUEUE_MAX)
@@ -69,7 +69,7 @@ def parse_packet(pkt, iface):
 
     # Always provide a value because MySQL requires owner.
     owner = "Not Found"
-
+    vlan_id = pkt[Dot1Q].vlan if Dot1Q in pkt else None
     if IP in pkt:
         proto, src, dst = "IPv4", pkt[IP].src, pkt[IP].dst
 
@@ -126,7 +126,8 @@ def parse_packet(pkt, iface):
         sport,
         dport,
         len(pkt),
-        owner
+        owner,
+        vlan_id
     )
 
 def make_callback(iface):
@@ -239,14 +240,32 @@ def database_worker():
 # --------------------------------------------------------------- capture ----
 
 def get_capture_interfaces():
-    """Return available interfaces, excluding loopback interfaces."""
+    """Return configured capture interfaces or discover available ones."""
+
+    available = set(get_if_list())
+
+    configured = [
+        iface.strip()
+        for iface in os.getenv("CAPTURE_INTERFACES", "").split(",")
+        if iface.strip()
+    ]
+
+    if configured:
+        interfaces = []
+
+        for iface in configured:
+            if iface in available:
+                interfaces.append(iface)
+            else:
+                print(f"[WARN] Configured interface not found: {iface}")
+
+        return interfaces
 
     return [
         iface
-        for iface in get_if_list()
+        for iface in available
         if "loop" not in iface.lower()
     ]
-
 
 def start_continuous_capture(interfaces=None):
     interfaces = interfaces or get_capture_interfaces()
@@ -264,8 +283,6 @@ def start_continuous_capture(interfaces=None):
     )
     worker.start()
 
-    # Don't capture our own MySQL traffic.
-    bpf = f"not port {DB_CONFIG['port']}"
 
     sniffers = []
 
@@ -274,7 +291,6 @@ def start_continuous_capture(interfaces=None):
             sniffer = AsyncSniffer(
                 iface=iface,
                 store=False,
-                filter=bpf,
                 prn=make_callback(iface)
             )
 
