@@ -129,6 +129,9 @@ def run_analytics(stop_event):
                         SELECT id, captured_at, iface, proto,
                         transport, length, vlan_id
                         FROM packets
+                        WHERE id > %s
+                        ORDER BY id ASC
+                        LIMIT %s
                         """,
                         (last_packet_id, BATCH_SIZE),
                     )
@@ -166,7 +169,7 @@ def run_analytics(stop_event):
                 if stop_event.wait(2):
                     # Retry once more before exiting so pending
                     # packets aren't abandoned during normal shutdown.
-                    continue
+                    break
 
             except Exception as e:
                 print(f"[ERROR] Analytics worker error: {e}")
@@ -178,7 +181,7 @@ def run_analytics(stop_event):
                         pass
 
                 if stop_event.wait(2):
-                    continue
+                    break
 
     finally:
         if conn:
