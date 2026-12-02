@@ -15,7 +15,7 @@ from scapy.layers.inet import IP, TCP, UDP, ICMP
 from scapy.layers.inet6 import IPv6
 from scapy.layers.l2 import ARP, Dot1Q
 from identify import identify_ip
-from scapy.layers.dns import DNS, DNSQR, DNSRR
+from scapy.layers.dns import DNS, DNSQR
 
 
 # ---------------------------------------------------------------- config ----
@@ -63,6 +63,13 @@ DNS_INSERT_SQL = """
     ON DUPLICATE KEY UPDATE
         ttl = VALUES(ttl),
         last_seen = GREATEST(last_seen, VALUES(last_seen))
+"""
+
+
+DNS_OBSERVATION_INSERT_SQL = """
+    INSERT IGNORE INTO dns_observations
+        (domain, ip_address, record_type, ttl, observed_at)
+    VALUES (%s, %s, %s, %s, %s)
 """
 
 dns_queue: "queue.Queue[tuple | None]" = queue.Queue(
@@ -318,17 +325,28 @@ def database_worker():
 
     print("[STOP] Database worker finished.")
 
-def _flush_dns(conn, batch):
-    """Insert DNS mappings in batches and update existing observations."""
 
+def _flush_dns(conn, batch):
     try:
         if conn is None:
             conn = pymysql.connect(**DB_CONFIG)
         else:
             conn.ping(reconnect=True)
 
+        # Store the latest DNS mappings.
         with conn.cursor() as cur:
             cur.executemany(DNS_INSERT_SQL, batch)
+
+            # Preserve each individual DNS observation.
+            observation_batch = [
+                (domain, ip_address, record_type, ttl, observed_at)
+                for domain, ip_address, record_type, ttl, observed_at, _ in batch
+            ]
+
+            cur.executemany(
+                DNS_OBSERVATION_INSERT_SQL,
+                observation_batch
+            )
 
         conn.commit()
         batch.clear()
