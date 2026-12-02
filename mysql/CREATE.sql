@@ -45,3 +45,20 @@ CREATE TABLE IF NOT EXISTS analytics_state (
 
 -- Retention example (run on a schedule, in chunks so it doesn't lock the table):
 -- DELETE FROM packets WHERE captured_at < UTC_TIMESTAMP() - INTERVAL 14 DAY LIMIT 50000;
+
+USE network_capture;
+
+CREATE TABLE IF NOT EXISTS dns_records (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    domain VARCHAR(253) NOT NULL,
+    ip_address VARCHAR(45) NOT NULL,
+    record_type VARCHAR(10) NOT NULL,
+    ttl INT UNSIGNED NOT NULL DEFAULT 0,
+    first_seen DATETIME(6) NOT NULL,
+    last_seen DATETIME(6) NOT NULL,
+
+    UNIQUE KEY uq_dns_mapping (domain, ip_address, record_type),
+    KEY idx_dns_ip (ip_address),
+    KEY idx_dns_domain (domain),
+    KEY idx_dns_last_seen (last_seen)
+) ENGINE=InnoDB;
