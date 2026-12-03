@@ -86,30 +86,18 @@ function clearError() {
 // API requests
 // =========================================
 
-function api(path) {
-    return fetch(API_BASE + path, {
+async function api(path) {
+    return await fetch(path, {
         method: "GET",
         cache: "no-store",
         headers: {
-            "Accept": "application/json"
+            Accept: "application/json"
         }
-    }).then(function (response) {
-        return response.text().then(function (text) {
-            var data;
-
-            try {
-                data = JSON.parse(text);
-            } catch (e) {
-                throw new Error(
-                    "The dashboard API returned invalid JSON. " +
-                    "Check that " + API_BASE + " is running and that the API route exists."
-                );
-            }
-
+    }).then(function(response) {
+        return response.json().then(function(data) {
             if (!response.ok) {
                 throw new Error(data.error || "API error: " + response.status);
             }
-
             return data;
         });
     });
