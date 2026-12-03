@@ -1,27 +1,78 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NetworkAnalyzer</title>
-<style>
-:root{color-scheme:dark;--bg:#090e18;--panel:#111a2a;--line:#263650;--muted:#8ea0ba;--text:#e9f0fb;--blue:#63a7ff;--green:#42d6a0}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 20% -10%,#1c3152 0,transparent 42%),var(--bg);color:var(--text);font:14px/1.5 system-ui,sans-serif}header{height:70px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 30px;background:#0b1321}.brand{font-weight:750;font-size:17px}.status{color:var(--green);font-size:12px}main{max-width:1400px;margin:auto;padding:28px 30px}.eyebrow{font-size:11px;text-transform:uppercase;letter-spacing:1.5px;color:var(--blue)}h1{font-size:27px;margin:5px 0}.sub,.muted{color:var(--muted)}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:13px;margin:22px 0}.stat,.panel,.iface{background:var(--panel);border:1px solid var(--line);border-radius:12px}.stat{padding:16px}.stat label{display:block;color:var(--muted);font-size:12px}.stat b{font-size:22px}.interfaces{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}.iface{padding:16px;text-align:left;color:inherit;cursor:pointer}.iface:hover,.iface.active{border-color:var(--blue);background:#172842}.iface strong{font-size:14px}.rates{display:flex;gap:35px;margin-top:14px}.rates small{display:block;color:var(--muted)}.rates b{font-size:17px}.down{color:#79baff}.up{color:var(--green)}.section{display:flex;justify-content:space-between;margin:25px 0 12px}.panel{overflow:hidden}.panelhead{padding:15px 18px;border-bottom:1px solid var(--line);font-weight:650}.crumb{margin:22px 0 10px;color:var(--muted)}button.link{background:none;border:0;color:var(--blue);cursor:pointer;font:inherit;padding:0}.tablewrap{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}th{text-align:left;color:#9fb0c7;background:#101a2a;font-size:10px;text-transform:uppercase;padding:12px}td{padding:11px 12px;border-top:1px solid #1d2a3d;font-size:12px}tbody tr[data-host]{cursor:pointer}tbody tr[data-host]:hover{background:#17263b}.ip{font-family:monospace;color:#8ec1ff}.tag{background:#20314b;color:#b6d4ff;padding:3px 7px;border-radius:5px}.payload{font-family:monospace;color:#9eb3ce;max-width:260px;overflow:hidden;text-overflow:ellipsis}.pager{padding:12px;display:flex;justify-content:space-between;color:var(--muted)}.pager button{background:#1a2b43;border:1px solid var(--line);color:var(--text);padding:6px 10px;border-radius:6px}.empty{text-align:center;color:var(--muted);padding:30px}.hidden{display:none!important}.error{color:#ffaaaa;margin:12px 0}@media(max-width:650px){main{padding:20px 14px}header{padding:0 15px}.stats{grid-template-columns:1fr}}
-</style></head><body>
-<header><div class="brand">⌁ NetworkAnalyzer</div><div class="status">● Live monitoring <span id="updated" class="muted"></span></div></header>
-<main><div class="eyebrow">Network overview</div><h1>Traffic dashboard</h1><div class="sub">Live interface throughput and captured network activity</div>
-<div class="stats"><div class="stat"><label>Interfaces detected</label><b id="nif">—</b></div><div class="stat"><label>Aggregate download</label><b id="down">—</b></div><div class="stat"><label>Aggregate upload</label><b id="up">—</b></div></div>
-<div class="section"><b>Network interfaces</b><span id="ifcount" class="muted"></span></div><div id="interfaces" class="interfaces"><div class="empty">Loading…</div></div>
-<div id="detail" class="hidden"><div class="crumb"><button class="link" id="back">Interfaces</button> › <span id="ifcrumb"></span> <span id="hostcrumb"></span></div>
-<section id="hostpanel" class="panel"><div class="panelhead">Hosts observed on <span id="ifname"></span> · click a host to inspect packets</div><div class="tablewrap"><table><thead><tr><th>IP address</th><th>Hostname / DNS</th><th>Packets</th><th>Traffic</th><th>Last seen</th></tr></thead><tbody id="hosts"></tbody></table></div></section>
-<section id="packetpanel" class="panel hidden"><div class="panelhead">Packets for <span id="hostip"></span> · sort by clicking column headings</div><div class="tablewrap"><table><thead><tr><th><button class="link sort" data-sort="captured_at">Captured ↕</button></th><th><button class="link sort" data-sort="dst">Destination IP ↕</button></th><th><button class="link sort" data-sort="dns_name">DNS name ↕</button></th><th>Protocol</th><th>Ports</th><th><button class="link sort" data-sort="length">Size ↕</button></th><th>Payload preview</th></tr></thead><tbody id="packets"></tbody></table></div><div class="pager"><span id="pageinfo"></span><span><button id="prev">Previous</button> <button id="next">Next</button></span></div></section></div><div id="error" class="error hidden"></div></main>
-<script>
-var $=function(x){return document.getElementById(x)},iface=null,host=null,page=0,sort="captured_at",order="desc",total=0;
-function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
-function rate(v){return v>=1e6?(v/1e6).toFixed(2)+" MB/s":v>=1000?(v/1000).toFixed(1)+" KB/s":v.toFixed(0)+" B/s"}
-function bytes(v){return v>=1073741824?(v/1073741824).toFixed(2)+" GB":v>=1048576?(v/1048576).toFixed(2)+" MB":v>=1024?(v/1024).toFixed(1)+" KB":v+" B"}
-function err(e){$("error").textContent=e.message;$("error").classList.remove("hidden")}
-function api(url){return fetch(url,{cache:"no-store"}).then(function(r){return r.json().then(function(d){if(!r.ok)throw Error(d.error||r.statusText);return d})})}
-function loadInterfaces(){api("/api/interfaces").then(function(d){var a=d.interfaces,rx=0,tx=0;a.forEach(function(x){rx+=x.download_bps;tx+=x.upload_bps});$("nif").textContent=a.length;$("down").textContent=rate(rx);$("up").textContent=rate(tx);$("ifcount").textContent=a.length+" devices";$("updated").textContent="· "+new Date().toLocaleTimeString();$("interfaces").innerHTML=a.map(function(x){return '<button class="iface '+(iface===x.name?"active":"")+'" data-iface="'+esc(x.name)+'"><strong>'+esc(x.name)+'</strong><div class="muted">'+esc(x.addresses.join(" · ")||"No address reported")+'</div><div class="rates"><div><small>↓ Download</small><b class="down">'+rate(x.download_bps)+'</b></div><div><small>↑ Upload</small><b class="up">'+rate(x.upload_bps)+'</b></div></div></button>'}).join("")||'<div class="empty">No interfaces found</div>';document.querySelectorAll("[data-iface]").forEach(function(b){b.onclick=function(){selectIface(b.getAttribute("data-iface"))}})}).catch(err)}
-function selectIface(n){iface=n;host=null;page=0;$("detail").classList.remove("hidden");$("hostpanel").classList.remove("hidden");$("packetpanel").classList.add("hidden");$("ifcrumb").textContent=n;$("ifname").textContent=n;loadInterfaces();loadHosts()}
-function loadHosts(){api("/api/hosts?iface="+encodeURIComponent(iface)).then(function(d){$("hosts").innerHTML=d.hosts.map(function(h){return '<tr data-host="'+esc(h.ip)+'"><td class="ip">'+esc(h.ip)+'</td><td>'+esc(h.hostname)+'</td><td>'+Number(h.packet_count).toLocaleString()+'</td><td>'+bytes(Number(h.bytes_total))+'</td><td>'+esc(h.last_seen)+'</td></tr>'}).join("")||'<tr><td colspan="5" class="empty">No captured hosts yet</td></tr>';document.querySelectorAll("[data-host]").forEach(function(r){r.onclick=function(){selectHost(r.getAttribute("data-host"))}})}).catch(err)}
-function selectHost(ip){host=ip;page=0;sort="captured_at";order="desc";$("hostpanel").classList.add("hidden");$("packetpanel").classList.remove("hidden");$("hostcrumb").textContent="› "+ip;$("hostip").textContent=ip;loadPackets()}
-function loadPackets(){var q=new URLSearchParams({iface:iface,ip:host,sort:sort,order:order,limit:"100",offset:String(page*100)});api("/api/packets?"+q).then(function(d){total=d.total;$("packets").innerHTML=d.items.map(function(p){return '<tr><td>'+esc(p.captured_at)+'</td><td class="ip">'+esc(p.dst||"—")+'</td><td>'+esc(p.dns_name||"—")+'</td><td><span class="tag">'+esc(p.transport||p.proto||"Other")+'</span></td><td>'+esc((p.src_port==null?"—":p.src_port)+" → "+(p.dst_port==null?"—":p.dst_port))+'</td><td>'+Number(p.length).toLocaleString()+' B</td><td class="payload" title="'+esc(p.payload_hex||"No payload captured")+'">'+esc(p.payload_hex?p.payload_hex.slice(0,90):"—")+'</td></tr>'}).join("")||'<tr><td colspan="7" class="empty">No packets found</td></tr>';$("pageinfo").textContent=total.toLocaleString()+" packets · Page "+(page+1)+" of "+Math.max(1,Math.ceil(total/100));$("prev").disabled=page===0;$("next").disabled=(page+1)*100>=total}).catch(err)}
-$("back").onclick=function(){iface=null;host=null;$("detail").classList.add("hidden");loadInterfaces()};document.querySelectorAll(".sort").forEach(function(b){b.onclick=function(){var k=b.getAttribute("data-sort");if(sort===k)order=order==="asc"?"desc":"asc";else{sort=k;order="asc"}loadPackets()}});$("prev").onclick=function(){page=Math.max(0,page-1);loadPackets()};$("next").onclick=function(){page++;loadPackets()};
-loadInterfaces();setInterval(loadInterfaces,2000);
-</script></body></html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>NetworkAnalyzer</title>
+    <script src ="index.js" defer></script>
+    <link rel="stylesheet" href="index.css"></link>
+</head>
+
+<body>
+    <header>
+        <div class="brand">⌁ NetworkAnalyzer</div>
+        <div class="status">● Live monitoring <span id="updated" class="muted"></span></div>
+    </header>
+    <main>
+        <div class="eyebrow">Network overview</div>
+        <h1>Traffic dashboard</h1>
+        <div class="sub">Live interface throughput and captured network activity</div>
+        <div class="stats">
+            <div class="stat"><label>Interfaces detected</label><b id="nif">—</b></div>
+            <div class="stat"><label>Aggregate download</label><b id="down">—</b></div>
+            <div class="stat"><label>Aggregate upload</label><b id="up">—</b></div>
+        </div>
+        <div class="section"><b>Network interfaces</b><span id="ifcount" class="muted"></span></div>
+        <div id="interfaces" class="interfaces">
+            <div class="empty">Loading…</div>
+        </div>
+        <div id="detail" class="hidden">
+            <div class="crumb"><button class="link" id="back">Interfaces</button> › <span id="ifcrumb"></span> <span
+                    id="hostcrumb"></span></div>
+            <section id="hostpanel" class="panel">
+                <div class="panelhead">Hosts observed on <span id="ifname"></span> · click a host to inspect packets
+                </div>
+                <div class="tablewrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>IP address</th>
+                                <th>Hostname / DNS</th>
+                                <th>Packets</th>
+                                <th>Traffic</th>
+                                <th>Last seen</th>
+                            </tr>
+                        </thead>
+                        <tbody id="hosts"></tbody>
+                    </table>
+                </div>
+            </section>
+            <section id="packetpanel" class="panel hidden">
+                <div class="panelhead">Packets for <span id="hostip"></span> · sort by clicking column headings</div>
+                <div class="tablewrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th><button class="link sort" data-sort="captured_at">Captured ↕</button></th>
+                                <th><button class="link sort" data-sort="dst">Destination IP ↕</button></th>
+                                <th><button class="link sort" data-sort="dns_name">DNS name ↕</button></th>
+                                <th>Protocol</th>
+                                <th>Ports</th>
+                                <th><button class="link sort" data-sort="length">Size ↕</button></th>
+                                <th>Payload preview</th>
+                            </tr>
+                        </thead>
+                        <tbody id="packets"></tbody>
+                    </table>
+                </div>
+                <div class="pager"><span id="pageinfo"></span><span><button id="prev">Previous</button> <button
+                            id="next">Next</button></span></div>
+            </section>
+        </div>
+        <div id="error" class="error hidden"></div>
+    </main>
+
+</body>
+
+</html>

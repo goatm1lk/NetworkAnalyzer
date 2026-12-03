@@ -147,7 +147,23 @@ def get_packets(iface, ip, params):
 
 class DashboardHandler(BaseHTTPRequestHandler):
     server_version = "NetworkAnalyzerDashboard/1.0"
-
+    def end_headers(self):
+        self.send_header(
+            "Access-Control-Allow-Origin",
+            "http://127.0.0.1:5500"
+        )
+        self.send_header(
+            "Access-Control-Allow-Methods",
+            "GET, POST, OPTIONS"
+        )
+        self.send_header(
+            "Access-Control-Allow-Headers",
+            "Content-Type, Authorization"
+        )
+        super().end_headers()
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self.end_headers()
     def send_json(self, data, status=200):
         body = json.dumps(data, default=str).encode("utf-8")
         self.send_response(status)
@@ -204,3 +220,6 @@ def run_dashboard():
     server.daemon_threads = True
     print(f"[DASHBOARD] Listening on http://{HOST}:{PORT}")
     server.serve_forever()
+
+if __name__ == "__main__":
+    run_dashboard()
