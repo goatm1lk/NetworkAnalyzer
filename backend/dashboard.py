@@ -1,0 +1,206 @@
+"""Read-only HTTP dashboard for NetworkAnalyzer."""
+import json
+import os
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+import psutil
+import pymysql
+from dotenv import load_dotenv
+
+load_dotenv()
+DB_CONFIG = {
+    "host": os.getenv("DB_HOST", "127.0.0.1"),
+    "port": int(os.getenv("DB_PORT", "3306")),
+    "user": os.getenv("DB_USER", "root"),
+    "password": os.getenv("DB_PASSWORD", ""),
+    "database": os.getenv("DB_NAME", "network_capture"),
+    "charset": "utf8mb4",
+    "cursorclass": pymysql.cursors.DictCursor,
+    "autocommit": True,
+}
+HOST = os.getenv("DASHBOARD_HOST", "127.0.0.1")
+PORT = int(os.getenv("DASHBOARD_PORT", "8080"))
+INDEX_FILE = Path(__file__).resolve().parent.parent / "frontend" / "index.html"
+_previous = {}
+_last_sample = None
+
+
+def db_connection():
+    return pymysql.connect(**DB_CONFIG)
+
+
+def ensure_schema():
+    """Add payload storage to existing installations without touching packet rows."""
+    conn = db_connection()
+    try:
+        with conn.cursor() as cur:
+            try:
+                cur.execute("ALTER TABLE packets ADD COLUMN payload_hex TEXT NULL")
+            except pymysql.err.OperationalError as exc:
+                if exc.args[0] != 1060:
+                    raise
+    finally:
+        conn.close()
+
+
+def query(sql, params=()):
+    conn = db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(sql, params)
+            return cur.fetchall()
+    finally:
+        conn.close()
+
+
+def interface_snapshot():
+    global _previous, _last_sample
+    now = time.monotonic()
+    counters = psutil.net_io_counters(pernic=True) or {}
+    addresses = psutil.net_if_addrs()
+    statuses = psutil.net_if_stats()
+    elapsed = max(now - _last_sample, 0.001) if _last_sample is not None else 0
+    result = []
+    for name, counter in counters.items():
+        old = _previous.get(name)
+        rx = (counter.bytes_recv - old[0]) / elapsed if old and elapsed else 0
+        tx = (counter.bytes_sent - old[1]) / elapsed if old and elapsed else 0
+        result.append({
+            "name": name,
+            "download_bps": round(max(rx, 0), 1),
+            "upload_bps": round(max(tx, 0), 1),
+            "download_mbps": round(max(rx, 0) * 8 / 1_000_000, 3),
+            "upload_mbps": round(max(tx, 0) * 8 / 1_000_000, 3),
+            "bytes_recv": counter.bytes_recv,
+            "bytes_sent": counter.bytes_sent,
+            "packets_recv": counter.packets_recv,
+            "packets_sent": counter.packets_sent,
+            "is_up": bool(statuses.get(name).isup) if name in statuses else None,
+            "addresses": [a.address for a in addresses.get(name, []) if a.family in (2, 10)],
+        })
+    _previous = {name: (c.bytes_recv, c.bytes_sent) for name, c in counters.items()}
+    _last_sample = now
+    return sorted(result, key=lambda item: item["name"].lower())
+
+
+def get_hosts(iface):
+    return query("""
+        SELECT traffic.ip,
+               SUM(traffic.packet_count) AS packet_count,
+               SUM(traffic.bytes_total) AS bytes_total,
+               MAX(traffic.last_seen) AS last_seen,
+               COALESCE(dns.domain, traffic.ip) AS hostname
+        FROM (
+            SELECT src AS ip, COUNT(*) AS packet_count,
+                   SUM(length) AS bytes_total, MAX(captured_at) AS last_seen
+            FROM packets WHERE iface=%s AND src IS NOT NULL GROUP BY src
+            UNION ALL
+            SELECT dst AS ip, COUNT(*) AS packet_count,
+                   SUM(length) AS bytes_total, MAX(captured_at) AS last_seen
+            FROM packets WHERE iface=%s AND dst IS NOT NULL GROUP BY dst
+        ) AS traffic
+        LEFT JOIN (
+            SELECT ip_address,
+                   SUBSTRING_INDEX(GROUP_CONCAT(domain ORDER BY last_seen DESC), ',', 1) AS domain
+            FROM dns_records GROUP BY ip_address
+        ) AS dns ON dns.ip_address = traffic.ip
+        GROUP BY traffic.ip, dns.domain
+        ORDER BY bytes_total DESC LIMIT 500
+    """, (iface, iface))
+
+
+def get_packets(iface, ip, params):
+    sort_columns = {
+        "captured_at": "p.captured_at", "dst": "p.dst", "dns_name": "dns_name",
+        "length": "p.length", "proto": "p.proto", "transport": "p.transport",
+        "dst_port": "p.dst_port", "src": "p.src",
+    }
+    sort_key = params.get("sort", ["captured_at"])[0]
+    order = "ASC" if params.get("order", ["desc"])[0].lower() == "asc" else "DESC"
+    sort_sql = sort_columns.get(sort_key, "p.captured_at")
+    try:
+        limit = min(max(int(params.get("limit", ["100"])[0]), 1), 500)
+        offset = max(int(params.get("offset", ["0"])[0]), 0)
+    except ValueError:
+        limit, offset = 100, 0
+    rows = query(f"""
+        SELECT p.id, p.captured_at, p.iface, p.proto, p.transport,
+               p.src, p.dst, p.src_port, p.dst_port, p.length, p.owner,
+               p.vlan_id, p.payload_hex,
+               COALESCE((SELECT d.domain FROM dns_records d
+                         WHERE d.ip_address=p.dst
+                         ORDER BY d.last_seen DESC LIMIT 1), p.dst) AS dns_name
+        FROM packets p
+        WHERE p.iface=%s AND (p.src=%s OR p.dst=%s)
+        ORDER BY {sort_sql} {order}, p.id DESC
+        LIMIT %s OFFSET %s
+    """, (iface, ip, ip, limit, offset))
+    total = query(
+        "SELECT COUNT(*) AS total FROM packets WHERE iface=%s AND (src=%s OR dst=%s)",
+        (iface, ip, ip),
+    )[0]["total"]
+    return {"items": rows, "total": total, "limit": limit, "offset": offset}
+
+
+class DashboardHandler(BaseHTTPRequestHandler):
+    server_version = "NetworkAnalyzerDashboard/1.0"
+
+    def send_json(self, data, status=200):
+        body = json.dumps(data, default=str).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        params = parse_qs(parsed.query)
+        try:
+            if parsed.path == "/":
+                if not INDEX_FILE.is_file():
+                    self.send_error(404, "Dashboard frontend not found")
+                    return
+                body = INDEX_FILE.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            elif parsed.path == "/api/interfaces":
+                self.send_json({"interfaces": interface_snapshot()})
+            elif parsed.path == "/api/hosts":
+                iface = params.get("iface", [""])[0]
+                if not iface:
+                    self.send_json({"error": "iface is required"}, 400)
+                else:
+                    self.send_json({"hosts": get_hosts(iface)})
+            elif parsed.path == "/api/packets":
+                iface, ip = params.get("iface", [""])[0], params.get("ip", [""])[0]
+                if not iface or not ip:
+                    self.send_json({"error": "iface and ip are required"}, 400)
+                else:
+                    self.send_json(get_packets(iface, ip, params))
+            elif parsed.path == "/api/health":
+                self.send_json({"ok": True})
+            else:
+                self.send_error(404)
+        except pymysql.MySQLError as exc:
+            self.send_json({"error": "Database query failed", "detail": str(exc)}, 500)
+        except Exception as exc:
+            self.send_json({"error": "Dashboard request failed", "detail": str(exc)}, 500)
+
+    def log_message(self, fmt, *args):
+        print("[DASHBOARD] " + fmt % args)
+
+
+def run_dashboard():
+    ensure_schema()
+    server = ThreadingHTTPServer((HOST, PORT), DashboardHandler)
+    server.daemon_threads = True
+    print(f"[DASHBOARD] Listening on http://{HOST}:{PORT}")
+    server.serve_forever()
