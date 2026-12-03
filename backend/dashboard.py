@@ -9,6 +9,9 @@ from urllib.parse import parse_qs, urlparse
 import psutil
 import pymysql
 from dotenv import load_dotenv
+import mimetypes
+from pathlib import Path
+from urllib.parse import urlsplit, unquote
 
 load_dotenv()
 DB_CONFIG = {
@@ -27,6 +30,39 @@ INDEX_FILE = Path(__file__).resolve().parent.parent / "frontend" / "index.html"
 _previous = {}
 _last_sample = None
 
+def serve_frontend(self):
+    frontend_dir = (
+        Path(__file__).resolve().parent.parent / "frontend"
+    ).resolve()
+
+    requested_path = unquote(urlsplit(self.path).path)
+
+    if requested_path == "/":
+        requested_path = "/index.html"
+
+    file_path = (frontend_dir / requested_path.lstrip("/")).resolve()
+
+    # Prevent access outside the frontend directory
+    if not file_path.is_relative_to(frontend_dir):
+        self.send_error(403)
+        return
+
+    if not file_path.is_file():
+        self.send_error(404, "File not found")
+        return
+
+    content_type, _ = mimetypes.guess_type(str(file_path))
+
+    self.send_response(200)
+    self.send_header(
+        "Content-Type",
+        content_type or "application/octet-stream"
+    )
+    self.send_header("Content-Length", str(file_path.stat().st_size))
+    self.end_headers()
+
+    with file_path.open("rb") as file:
+        self.wfile.write(file.read())
 
 def db_connection():
     return pymysql.connect(**DB_CONFIG)
@@ -205,6 +241,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self.send_json({"ok": True})
             else:
                 self.send_error(404)
+            if not urlsplit(self.path).path.startswith("/api/"):
+                self.serve_frontend()
+                return
+            
         except pymysql.MySQLError as exc:
             self.send_json({"error": "Database query failed", "detail": str(exc)}, 500)
         except Exception as exc:
