@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS packets (
     length      INT UNSIGNED     NOT NULL,
     owner VARCHAR(255) NOT NULL,
     vlan_id SMALLINT UNSIGNED NULL,
+    payload_hex TEXT NULL,
     KEY idx_captured_at (captured_at)
 ) ENGINE=InnoDB;
 

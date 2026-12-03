@@ -48,8 +48,8 @@ MAX_BUFFER = 50_000
 INSERT_SQL = """
     INSERT INTO packets
         (captured_at, iface, proto, transport, src, dst,
-         src_port, dst_port, length, owner, vlan_id)
-    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+         src_port, dst_port, length, owner, vlan_id, payload_hex)
+    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
 """
 
 db_queue: "queue.Queue[tuple | None]" = queue.Queue(maxsize=QUEUE_MAX)
@@ -138,6 +138,14 @@ def parse_packet(pkt, iface):
         tz=timezone.utc
     ).replace(tzinfo=None)
 
+    # Store only a small payload preview. Encrypted application traffic remains ciphertext.
+    payload = b""
+    if TCP in pkt:
+        payload = bytes(pkt[TCP].payload)
+    elif UDP in pkt:
+        payload = bytes(pkt[UDP].payload)
+    payload_hex = payload[:256].hex() if payload else None
+
     return (
         ts,
         iface[:255],
@@ -149,7 +157,8 @@ def parse_packet(pkt, iface):
         dport,
         len(pkt),
         owner,
-        vlan_id
+        vlan_id,
+        payload_hex
     )
 
 def extract_dns_records(pkt):
