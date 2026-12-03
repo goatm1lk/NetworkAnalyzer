@@ -30,39 +30,6 @@ INDEX_FILE = Path(__file__).resolve().parent.parent / "frontend" / "index.html"
 _previous = {}
 _last_sample = None
 
-def serve_frontend(self):
-    frontend_dir = (
-        Path(__file__).resolve().parent.parent / "frontend"
-    ).resolve()
-
-    requested_path = unquote(urlsplit(self.path).path)
-
-    if requested_path == "/":
-        requested_path = "/index.html"
-
-    file_path = (frontend_dir / requested_path.lstrip("/")).resolve()
-
-    # Prevent access outside the frontend directory
-    if not file_path.is_relative_to(frontend_dir):
-        self.send_error(403)
-        return
-
-    if not file_path.is_file():
-        self.send_error(404, "File not found")
-        return
-
-    content_type, _ = mimetypes.guess_type(str(file_path))
-
-    self.send_response(200)
-    self.send_header(
-        "Content-Type",
-        content_type or "application/octet-stream"
-    )
-    self.send_header("Content-Length", str(file_path.stat().st_size))
-    self.end_headers()
-
-    with file_path.open("rb") as file:
-        self.wfile.write(file.read())
 
 def db_connection():
     return pymysql.connect(**DB_CONFIG)
@@ -209,46 +176,85 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    
     def do_GET(self):
         parsed = urlparse(self.path)
         params = parse_qs(parsed.query)
+
         try:
-            if parsed.path == "/":
-                if not INDEX_FILE.is_file():
-                    self.send_error(404, "Dashboard frontend not found")
-                    return
-                body = INDEX_FILE.read_bytes()
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-            elif parsed.path == "/api/interfaces":
+            if parsed.path == "/api/interfaces":
                 self.send_json({"interfaces": interface_snapshot()})
+
             elif parsed.path == "/api/hosts":
                 iface = params.get("iface", [""])[0]
                 if not iface:
                     self.send_json({"error": "iface is required"}, 400)
                 else:
                     self.send_json({"hosts": get_hosts(iface)})
+
             elif parsed.path == "/api/packets":
-                iface, ip = params.get("iface", [""])[0], params.get("ip", [""])[0]
+                iface = params.get("iface", [""])[0]
+                ip = params.get("ip", [""])[0]
+
                 if not iface or not ip:
                     self.send_json({"error": "iface and ip are required"}, 400)
                 else:
                     self.send_json(get_packets(iface, ip, params))
+
             elif parsed.path == "/api/health":
                 self.send_json({"ok": True})
+
+            elif parsed.path.startswith("/api/"):
+                self.send_json({"error": "API endpoint not found"}, 404)
+
             else:
-                self.send_error(404)
-            if not urlsplit(self.path).path.startswith("/api/"):
                 self.serve_frontend()
-                return
-            
+
         except pymysql.MySQLError as exc:
-            self.send_json({"error": "Database query failed", "detail": str(exc)}, 500)
+            self.send_json({
+                "error": "Database query failed",
+                "detail": str(exc)
+            }, 500)
+
         except Exception as exc:
-            self.send_json({"error": "Dashboard request failed", "detail": str(exc)}, 500)
+            self.send_json({
+                "error": "Dashboard request failed",
+                "detail": str(exc)
+            }, 500)
+
+    def serve_frontend(self):
+        frontend_dir = (
+            Path(__file__).resolve().parent.parent / "frontend"
+        ).resolve()
+
+        requested_path = unquote(urlsplit(self.path).path)
+
+        if requested_path == "/":
+            requested_path = "/index.html"
+
+        file_path = (frontend_dir / requested_path.lstrip("/")).resolve()
+
+        # Prevent access outside the frontend directory
+        if not file_path.is_relative_to(frontend_dir):
+            self.send_error(403)
+            return
+
+        if not file_path.is_file():
+            self.send_error(404, "File not found")
+            return
+
+        content_type, _ = mimetypes.guess_type(str(file_path))
+
+        self.send_response(200)
+        self.send_header(
+            "Content-Type",
+            content_type or "application/octet-stream"
+        )
+        self.send_header("Content-Length", str(file_path.stat().st_size))
+        self.end_headers()
+
+        with file_path.open("rb") as file:
+            self.wfile.write(file.read())
 
     def log_message(self, fmt, *args):
         print("[DASHBOARD] " + fmt % args)
