@@ -89,6 +89,7 @@ def interface_snapshot():
     return sorted(result, key=lambda item: item["name"].lower())
 
 
+
 def get_hosts(iface):
     return query("""
         SELECT traffic.ip,
@@ -99,19 +100,33 @@ def get_hosts(iface):
         FROM (
             SELECT src AS ip, COUNT(*) AS packet_count,
                    SUM(length) AS bytes_total, MAX(captured_at) AS last_seen
-            FROM packets WHERE iface=%s AND src IS NOT NULL GROUP BY src
+            FROM packets
+            WHERE iface=%s
+              AND src IS NOT NULL
+              AND INET_ATON(src) BETWEEN INET_ATON('192.168.0.0')
+                                     AND INET_ATON('192.168.255.255')
+            GROUP BY src
+
             UNION ALL
+
             SELECT dst AS ip, COUNT(*) AS packet_count,
                    SUM(length) AS bytes_total, MAX(captured_at) AS last_seen
-            FROM packets WHERE iface=%s AND dst IS NOT NULL GROUP BY dst
+            FROM packets
+            WHERE iface=%s
+              AND dst IS NOT NULL
+              AND INET_ATON(dst) BETWEEN INET_ATON('192.168.0.0')
+                                     AND INET_ATON('192.168.255.255')
+            GROUP BY dst
         ) AS traffic
         LEFT JOIN (
             SELECT ip_address,
                    SUBSTRING_INDEX(GROUP_CONCAT(domain ORDER BY last_seen DESC), ',', 1) AS domain
-            FROM dns_records GROUP BY ip_address
+            FROM dns_records
+            GROUP BY ip_address
         ) AS dns ON dns.ip_address = traffic.ip
         GROUP BY traffic.ip, dns.domain
-        ORDER BY bytes_total DESC LIMIT 500
+        ORDER BY bytes_total DESC
+        LIMIT 500
     """, (iface, iface))
 
 
