@@ -21,7 +21,7 @@ DB_CONFIG = {
     "cursorclass": pymysql.cursors.DictCursor,
     "autocommit": True,
 }
-HOST = os.getenv("DASHBOARD_HOST", "127.0.0.1")
+HOST = os.getenv("DASHBOARD_HOST", "0.0.0.0")
 PORT = int(os.getenv("DASHBOARD_PORT", "8080"))
 INDEX_FILE = Path(__file__).resolve().parent.parent / "frontend" / "index.html"
 _previous = {}
