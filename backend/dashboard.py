@@ -26,6 +26,7 @@ DB_CONFIG = {
 }
 HOST = os.getenv("DASHBOARD_HOST", "127.0.0.1")
 PORT = int(os.getenv("DASHBOARD_PORT", "8080"))
+MONITOR_INTERFACE = os.getenv("MONITOR_INTERFACE", os.getenv("CAPTURE_INTERFACES", "ens19").split(",")[0].strip())
 INDEX_FILE = Path(__file__).resolve().parent.parent / "frontend" / "index.html"
 _previous = {}
 _last_sample = None
@@ -143,6 +144,91 @@ def interface_snapshot():
     _last_sample = now
     return sorted(result, key=lambda item: item["name"].lower())
 
+
+
+
+def get_bandwidth(iface):
+    """Return captured traffic history and rolling per-host rates."""
+    timeline = query("""
+        SELECT FROM_UNIXTIME(FLOOR(UNIX_TIMESTAMP(window_start) / 60) * 60) AS bucket,
+               SUM(bytes) AS bytes_total,
+               SUM(packets) AS packet_count
+        FROM traffic_stats
+        WHERE iface = %s
+          AND window_start >= UTC_TIMESTAMP() - INTERVAL 60 MINUTE
+        GROUP BY FLOOR(UNIX_TIMESTAMP(window_start) / 60)
+        ORDER BY bucket ASC
+    """, (iface,))
+    for row in timeline:
+        row["mbps"] = round((int(row["bytes_total"]) * 8) / 60 / 1_000_000, 4)
+
+    summary = query("""
+        SELECT COALESCE(SUM(bytes), 0) AS bytes_total,
+               COALESCE(SUM(packets), 0) AS packet_count
+        FROM traffic_stats
+        WHERE iface = %s
+          AND window_start >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
+    """, (iface,))[0]
+
+    current = query("""
+        SELECT COALESCE(SUM(length), 0) AS bytes_total,
+               COUNT(*) AS packet_count
+        FROM packets
+        WHERE iface = %s
+          AND captured_at >= UTC_TIMESTAMP() - INTERVAL 60 SECOND
+    """, (iface,))[0]
+    current_mbps = round((int(current["bytes_total"]) * 8) / 60 / 1_000_000, 4)
+
+    hosts = query("""
+        SELECT traffic.ip,
+               COALESCE(dns.domain, traffic.ip) AS hostname,
+               SUM(traffic.upload_bytes) AS upload_bytes,
+               SUM(traffic.download_bytes) AS download_bytes
+        FROM (
+            SELECT src AS ip, SUM(length) AS upload_bytes, 0 AS download_bytes
+            FROM packets
+            WHERE iface = %s
+              AND captured_at >= UTC_TIMESTAMP() - INTERVAL 60 SECOND
+              AND src IS NOT NULL
+              AND INET_ATON(src) BETWEEN INET_ATON('192.168.0.0')
+                                     AND INET_ATON('192.168.255.255')
+            GROUP BY src
+            UNION ALL
+            SELECT dst AS ip, 0 AS upload_bytes, SUM(length) AS download_bytes
+            FROM packets
+            WHERE iface = %s
+              AND captured_at >= UTC_TIMESTAMP() - INTERVAL 60 SECOND
+              AND dst IS NOT NULL
+              AND INET_ATON(dst) BETWEEN INET_ATON('192.168.0.0')
+                                     AND INET_ATON('192.168.255.255')
+            GROUP BY dst
+        ) AS traffic
+        LEFT JOIN (
+            SELECT ip_address,
+                   SUBSTRING_INDEX(GROUP_CONCAT(domain ORDER BY last_seen DESC), ',', 1) AS domain
+            FROM dns_records
+            GROUP BY ip_address
+        ) AS dns ON dns.ip_address = traffic.ip
+        GROUP BY traffic.ip, dns.domain
+        ORDER BY (SUM(traffic.upload_bytes) + SUM(traffic.download_bytes)) DESC
+        LIMIT 10
+    """, (iface, iface))
+    for host in hosts:
+        host["upload_bytes"] = int(host["upload_bytes"] or 0)
+        host["download_bytes"] = int(host["download_bytes"] or 0)
+        host["upload_mbps"] = round(host["upload_bytes"] * 8 / 60 / 1_000_000, 4)
+        host["download_mbps"] = round(host["download_bytes"] * 8 / 60 / 1_000_000, 4)
+        host["total_bytes"] = host["upload_bytes"] + host["download_bytes"]
+
+    return {
+        "iface": iface,
+        "timeline": timeline,
+        "top_hosts": hosts,
+        "total_bytes_24h": int(summary["bytes_total"] or 0),
+        "total_packets_24h": int(summary["packet_count"] or 0),
+        "current_mbps": current_mbps,
+        "current_bytes_60s": int(current["bytes_total"] or 0),
+    }
 
 
 def get_hosts(iface):
@@ -264,7 +350,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
         params = parse_qs(parsed.query)
 
         try:
-            if parsed.path == "/api/interfaces":
+            if parsed.path == "/api/bandwidth":
+                iface = params.get("iface", [MONITOR_INTERFACE])[0] or MONITOR_INTERFACE
+                self.send_json(get_bandwidth(iface))
+
+            elif parsed.path == "/api/interfaces":
                 self.send_json({"interfaces": interface_snapshot()})
 
             elif parsed.path == "/api/hosts":
