@@ -121,7 +121,7 @@ def run_enrichment(stop_event):
 
         conn = pymysql.connect(**DB_CONFIG)
         with conn.cursor() as cur:
-            cur.execute("SELECT ip_address FROM ip_enrichment")
+            cur.execute("SELECT ip_address FROM ip_enrichment WHERE status = 'complete'")
             processed.update(row[0] for row in cur.fetchall())
 
         while not stop_event.is_set():
@@ -139,7 +139,6 @@ def run_enrichment(stop_event):
                     continue
 
                 for packet_id, src, dst in rows:
-                    last_packet_id = packet_id
                     if stop_event.is_set():
                         break
 
@@ -147,13 +146,17 @@ def run_enrichment(stop_event):
                         ip = _public_ip(candidate)
                         if not ip or ip in processed:
                             continue
-                        processed.add(ip)
 
                         values = _lookup(ip, asn_reader, city_reader)
                         with conn.cursor() as cur:
                             cur.execute(INSERT_SQL, values)
                         conn.commit()
+                        processed.add(ip)
                         print(f"[ENRICH] {ip}: {values[8]}")
+
+                    # Advance only after both endpoints have been handled. If
+                    # the database fails mid-row, reconnect and retry this row.
+                    last_packet_id = packet_id
 
             except pymysql.MySQLError as exc:
                 print(f"[ENRICH] Database error; reconnecting: {exc}")
