@@ -9,6 +9,7 @@ Add these optional settings to your existing environment file:
 ```env
 DASHBOARD_HOST=127.0.0.1
 DASHBOARD_PORT=8080
+MONITOR_INTERFACE=ens19
 ```
 
 The default binds only to loopback. For remote browser access, keep that binding and publish it through your existing reverse proxy with HTTPS and authentication. Do not expose the unauthenticated dashboard port directly to the public internet.
@@ -16,9 +17,12 @@ The default binds only to loopback. For remote browser access, keep that binding
 ## Features
 
 - Live upload/download rates for each OS network interface (sampled from psutil counters).
+- Bandwidth overview for the configured monitor interface: one-hour throughput history, 24-hour captured totals, and top internal hosts by rolling 60-second upload/download rates. This uses packet lengths and the traffic analytics aggregates; it is separate from OS interface counters.
 - Interface drill-down to observed source and destination IPs, traffic totals, last-seen time, and the best available DNS hostname.
 - Per-host packet history with sortable capture time, destination IP, DNS name, public-IP ASN/organization, approximate GeoIP location, reverse DNS, and packet size; includes protocol and ports.
 - Bounded 256-byte TCP/UDP payload previews stored as hex. HTTPS/TLS and other encrypted payloads remain encrypted; packets without transport payload show no preview.
+
+Set `MONITOR_INTERFACE` to the interface used for packet capture. If omitted, the dashboard uses the first interface in `CAPTURE_INTERFACES`, falling back to `ens19`. The bandwidth chart uses the existing `traffic_stats` table, so no new database table is required. Historical chart values are minute averages; host rates are rolling 60-second averages.
 
 ## Existing database migration
 
