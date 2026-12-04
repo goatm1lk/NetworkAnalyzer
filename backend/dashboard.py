@@ -60,7 +60,7 @@ def ensure_schema():
                   AND COLUMN_NAME = 'vlan_id'
                 """
             )
-            if cur.fetchone()[0] == 0:
+            if next(iter(cur.fetchone().values())) == 0:
                 cur.execute(
                     "ALTER TABLE traffic_stats "
                     "ADD COLUMN vlan_id SMALLINT UNSIGNED NOT NULL DEFAULT 0"
@@ -75,7 +75,7 @@ def ensure_schema():
                   AND COLUMN_NAME = 'vlan_id'
                 """
             )
-            if cur.fetchone()[0] == 0:
+            if next(iter(cur.fetchone().values())) == 0:
                 cur.execute(
                     "ALTER TABLE traffic_stats DROP PRIMARY KEY, "
                     "ADD PRIMARY KEY "
