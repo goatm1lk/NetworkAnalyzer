@@ -271,3 +271,67 @@ tbody tr[data-host]:hover {
     color: #b8c9df;
     line-height: 1.45
 }
+
+
+.bandwidth-panel {
+    margin: 24px 0;
+}
+.bandwidth-summary {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+    padding: 16px 18px 8px;
+}
+.bandwidth-summary label {
+    display: block;
+    color: var(--muted);
+    font-size: 11px;
+}
+.bandwidth-summary b {
+    display: block;
+    margin-top: 3px;
+    font-size: 20px;
+}
+.chart-heading,
+.top-hosts-heading {
+    padding: 12px 18px 4px;
+    color: #b9c9df;
+    font-size: 12px;
+    font-weight: 650;
+}
+.bandwidth-chart {
+    min-height: 190px;
+    padding: 4px 14px 10px;
+}
+.bandwidth-chart svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-height: 230px;
+}
+.chart-grid {
+    stroke: #263650;
+    stroke-width: 1;
+    stroke-dasharray: 4 5;
+}
+.chart-label {
+    fill: #8ea0ba;
+    font-size: 10px;
+}
+.chart-line {
+    fill: none;
+    stroke: #63a7ff;
+    stroke-width: 3;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+.bandwidth-note {
+    padding: 10px 18px 14px;
+    color: var(--muted);
+    font-size: 11px;
+}
+@media(max-width:650px) {
+    .bandwidth-summary {
+        grid-template-columns: 1fr;
+    }
+}
