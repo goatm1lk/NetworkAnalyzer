@@ -31,14 +31,6 @@ DB_CONFIG = dict(
     autocommit=False,
 )
 
-# Local IP addresses belonging to the monitored machine/network.
-# Example: sources=192.168.1.10,192.168.1.11
-sources = {
-    ip.strip()
-    for ip in os.getenv("sources", "").split(",")
-    if ip.strip()
-}
-
 BATCH_SIZE = 500
 FLUSH_INTERVAL = 1.0
 QUEUE_MAX = 100_000
