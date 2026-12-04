@@ -83,6 +83,8 @@ def _lookup(ip, asn_reader, city_reader):
             organization = result.autonomous_system_organization
         except Exception as exc:
             errors.append("ASN: " + str(exc)[:180])
+    else:
+        errors.append("ASN database unavailable")
 
     if city_reader:
         try:
@@ -93,9 +95,8 @@ def _lookup(ip, asn_reader, city_reader):
             city = result.city.name
         except Exception as exc:
             errors.append("GeoIP: " + str(exc)[:180])
-
-    if not asn_reader and not city_reader:
-        errors.append("GeoIP databases unavailable; configure local MMDB files")
+    else:
+        errors.append("City database unavailable")
 
     return (
         ip, asn, organization, country_code, country, region, city,
