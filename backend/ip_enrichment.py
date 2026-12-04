@@ -116,9 +116,15 @@ def run_enrichment(stop_event):
     try:
         if geoip2:
             if os.path.isfile(ASN_DB):
-                asn_reader = geoip2.database.Reader(ASN_DB)
+                try:
+                    asn_reader = geoip2.database.Reader(ASN_DB)
+                except Exception as exc:
+                    print(f"[ENRICH] Could not open ASN database {ASN_DB}: {exc}")
             if os.path.isfile(CITY_DB):
-                city_reader = geoip2.database.Reader(CITY_DB)
+                try:
+                    city_reader = geoip2.database.Reader(CITY_DB)
+                except Exception as exc:
+                    print(f"[ENRICH] Could not open city database {CITY_DB}: {exc}")
 
         conn = pymysql.connect(**DB_CONFIG)
         with conn.cursor() as cur:
