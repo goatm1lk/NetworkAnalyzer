@@ -36,15 +36,19 @@ def db_connection():
 
 
 def ensure_schema():
-    """Add payload storage to existing installations without touching packet rows."""
+    """Apply small additive schema updates without touching captured data."""
     conn = db_connection()
     try:
         with conn.cursor() as cur:
-            try:
-                cur.execute("ALTER TABLE packets ADD COLUMN payload_hex TEXT NULL")
-            except pymysql.err.OperationalError as exc:
-                if exc.args[0] != 1060:
-                    raise
+            for statement, duplicate_code in (
+                ("ALTER TABLE packets ADD COLUMN payload_hex TEXT NULL", 1060),
+                ("ALTER TABLE dns_observations ADD INDEX idx_dns_observed_at (observed_at)", 1061),
+            ):
+                try:
+                    cur.execute(statement)
+                except pymysql.err.OperationalError as exc:
+                    if exc.args[0] != duplicate_code:
+                        raise
     finally:
         conn.close()
 
@@ -275,12 +279,24 @@ class DashboardHandler(BaseHTTPRequestHandler):
         print("[DASHBOARD] " + fmt % args)
 
 
-def run_dashboard():
+def run_dashboard(stop_event=None):
     ensure_schema()
     server = ThreadingHTTPServer((HOST, PORT), DashboardHandler)
     server.daemon_threads = True
+    server.timeout = 0.5
     print(f"[DASHBOARD] Listening on http://{HOST}:{PORT}")
-    server.serve_forever()
+
+    try:
+        if stop_event is None:
+            server.serve_forever()
+        else:
+            # handle_request() respects the timeout, allowing the worker to
+            # notice shutdown without calling shutdown() from its own thread.
+            while not stop_event.is_set():
+                server.handle_request()
+    finally:
+        server.server_close()
+        print("[DASHBOARD] Server stopped.")
 
 if __name__ == "__main__":
     run_dashboard()
