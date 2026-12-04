@@ -26,7 +26,7 @@ DB_CONFIG = {
 }
 HOST = os.getenv("DASHBOARD_HOST", "127.0.0.1")
 PORT = int(os.getenv("DASHBOARD_PORT", "8080"))
-MONITOR_INTERFACE = os.getenv("MONITOR_INTERFACE", os.getenv("CAPTURE_INTERFACES", "ens19").split(",")[0].strip())
+MONITOR_INTERFACE = (os.getenv("MONITOR_INTERFACE") or os.getenv("CAPTURE_INTERFACES", "").split(",")[0].strip() or "ens19")
 INDEX_FILE = Path(__file__).resolve().parent.parent / "frontend" / "index.html"
 _previous = {}
 _last_sample = None
