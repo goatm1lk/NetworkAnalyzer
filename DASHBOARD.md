@@ -38,7 +38,16 @@ The worker uses local MaxMind GeoLite2 databases when present:
 - `GeoLite2-City.mmdb` for approximate country, region, and city.
 - DNS PTR lookups for reverse DNS names.
 
-Install the Python requirements in the project virtual environment. Obtain a free GeoLite2 account and create a license key at MaxMind. Install MaxMind's `geoipupdate` utility and configure its account ID, license key, and edition IDs (`GeoLite2-ASN GeoLite2-City`). Keep the key in the server's protected MaxMind configuration, not in Git or the project `.env`. Set the database paths if your installation stores the MMDB files elsewhere:
+Install the Python requirements in the project virtual environment. Obtain a free GeoLite2 account and create a license key at MaxMind. Install MaxMind's `geoipupdate` utility, then create `/etc/GeoIP.conf` with your account ID, license key, database directory, and edition IDs. For example (replace the credential placeholders locally; never commit this file):
+
+```ini
+AccountID YOUR_ACCOUNT_ID
+LicenseKey YOUR_LICENSE_KEY
+EditionIDs GeoLite2-ASN GeoLite2-City
+DatabaseDirectory /usr/share/GeoIP
+```
+
+Then run `sudo geoipupdate` to download the databases. Keep the key in the server's protected MaxMind configuration, not in Git or the project `.env`. Set the database paths if your installation stores the MMDB files elsewhere:
 
 ```env
 GEOIP_ASN_DB=/usr/share/GeoIP/GeoLite2-ASN.mmdb
