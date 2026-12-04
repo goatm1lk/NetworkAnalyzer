@@ -299,7 +299,7 @@ function loadPackets() {
                     location,
                     packet.reverse_dns
                 ].filter(Boolean).join(" · ") || (
-                    packet.enrichment_status === "pending"
+                    packet.remote_ip
                         ? "Enrichment pending"
                         : "No enrichment data"
                 );
