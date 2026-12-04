@@ -26,10 +26,11 @@ CREATE TABLE IF NOT EXISTS traffic_stats (
     iface        VARCHAR(255) NOT NULL,
     proto        VARCHAR(8) NOT NULL,
     transport    VARCHAR(8) NOT NULL DEFAULT 'Other',
+    vlan_id      SMALLINT UNSIGNED NOT NULL DEFAULT 0,
     packets      BIGINT UNSIGNED NOT NULL DEFAULT 0,
     bytes        BIGINT UNSIGNED NOT NULL DEFAULT 0,
 
-    PRIMARY KEY (window_start, iface, proto, transport),
+    PRIMARY KEY (window_start, iface, proto, transport, vlan_id),
     KEY idx_iface_window (iface, window_start),
     KEY idx_window (window_start)
 ) ENGINE=InnoDB;
