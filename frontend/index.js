@@ -104,6 +104,70 @@ async function api(path) {
 }
 
 // =========================================
+// Bandwidth monitoring
+// =========================================
+
+function renderBandwidthChart(points) {
+    var chart = $("bandwidthChart");
+    if (!chart) return;
+
+    if (!points.length) {
+        chart.innerHTML = '<div class="empty">No bandwidth history yet. The analytics worker will populate this as packets are processed.</div>';
+        return;
+    }
+
+    var width = 900;
+    var height = 210;
+    var left = 48;
+    var right = 16;
+    var top = 14;
+    var bottom = 30;
+    var plotWidth = width - left - right;
+    var plotHeight = height - top - bottom;
+    var maxValue = Math.max.apply(null, points.map(function(p) { return Number(p.mbps) || 0; }));
+    maxValue = maxValue > 0 ? maxValue * 1.15 : 1;
+    var coords = points.map(function(point, index) {
+        var x = left + (points.length === 1 ? plotWidth : index * plotWidth / (points.length - 1));
+        var y = top + plotHeight - ((Number(point.mbps) || 0) / maxValue) * plotHeight;
+        return x.toFixed(1) + "," + y.toFixed(1);
+    });
+    var grid = [0, 0.5, 1].map(function(fraction) {
+        var y = top + plotHeight - fraction * plotHeight;
+        var label = (maxValue * fraction).toFixed(2);
+        return '<line x1="' + left + '" y1="' + y + '" x2="' + (width-right) + '" y2="' + y + '" class="chart-grid"/>' +
+            '<text x="' + (left-8) + '" y="' + (y+4) + '" text-anchor="end" class="chart-label">' + label + '</text>';
+    }).join("");
+    var first = points[0].bucket || "";
+    var last = points[points.length - 1].bucket || "";
+    chart.innerHTML = '<svg viewBox="0 0 ' + width + ' ' + height + '" role="img" aria-label="Captured network throughput over the last hour">' +
+        grid + '<polyline points="' + coords.join(" ") + '" class="chart-line"/>' +
+        '<text x="' + left + '" y="' + (height-7) + '" class="chart-label">' + esc(String(first).slice(11,16)) + '</text>' +
+        '<text x="' + (width-right) + '" y="' + (height-7) + '" text-anchor="end" class="chart-label">' + esc(String(last).slice(11,16)) + '</text>' +
+        '</svg>';
+}
+
+function loadBandwidth() {
+    api("/api/bandwidth")
+        .then(function(data) {
+            clearError();
+            if ($("bandwidthIface")) $("bandwidthIface").textContent = data.iface || "—";
+            if ($("currentBandwidth")) $("currentBandwidth").textContent = Number(data.current_mbps || 0).toFixed(3) + " Mbps";
+            if ($("dailyBandwidth")) $("dailyBandwidth").textContent = bytes(data.total_bytes_24h);
+            if ($("dailyPackets")) $("dailyPackets").textContent = Number(data.total_packets_24h || 0).toLocaleString();
+            renderBandwidthChart(data.timeline || []);
+
+            var hosts = data.top_hosts || [];
+            $("bandwidthHosts").innerHTML = hosts.map(function(item) {
+                return '<tr><td class="ip">' + esc(item.ip) + '<div class="muted">' + esc(item.hostname || "Unknown") + '</div></td>' +
+                    '<td class="up">' + Number(item.upload_mbps || 0).toFixed(3) + ' Mbps</td>' +
+                    '<td class="down">' + Number(item.download_mbps || 0).toFixed(3) + ' Mbps</td>' +
+                    '<td>' + bytes(item.total_bytes) + '</td></tr>';
+            }).join("") || '<tr><td colspan="4" class="empty">No internal host traffic in the last 60 seconds</td></tr>';
+        })
+        .catch(err);
+}
+
+// =========================================
 // Network interfaces
 // =========================================
 
@@ -422,6 +486,7 @@ $("next").onclick = function () {
 
 function startDashboard() {
     loadInterfaces();
+    loadBandwidth();
 
     if (refreshTimer) {
         clearInterval(refreshTimer);
@@ -430,6 +495,8 @@ function startDashboard() {
     refreshTimer = setInterval(function () {
         loadInterfaces();
     }, 2000);
+
+    setInterval(loadBandwidth, 5000);
 }
 
 startDashboard();
