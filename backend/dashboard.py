@@ -24,7 +24,7 @@ DB_CONFIG = {
     "cursorclass": pymysql.cursors.DictCursor,
     "autocommit": True,
 }
-HOST = os.getenv("DASHBOARD_HOST", "0.0.0.0")
+HOST = os.getenv("DASHBOARD_HOST", "127.0.0.1")
 PORT = int(os.getenv("DASHBOARD_PORT", "8080"))
 INDEX_FILE = Path(__file__).resolve().parent.parent / "frontend" / "index.html"
 _previous = {}
@@ -49,6 +49,25 @@ def ensure_schema():
                 except pymysql.err.OperationalError as exc:
                     if exc.args[0] != duplicate_code:
                         raise
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS ip_enrichment (
+                    ip_address VARCHAR(45) NOT NULL PRIMARY KEY,
+                    asn INT UNSIGNED NULL,
+                    organization VARCHAR(255) NULL,
+                    country_code CHAR(2) NULL,
+                    country VARCHAR(100) NULL,
+                    region VARCHAR(100) NULL,
+                    city VARCHAR(100) NULL,
+                    reverse_dns VARCHAR(253) NULL,
+                    status VARCHAR(16) NOT NULL DEFAULT 'pending',
+                    error VARCHAR(255) NULL,
+                    last_checked DATETIME(6) NULL,
+                    KEY idx_ip_enrichment_status (status),
+                    KEY idx_ip_enrichment_checked (last_checked)
+                ) ENGINE=InnoDB
+                """
+            )
             # Analytics groups by VLAN, so the aggregate table must keep
             # VLAN as part of its unique key. This migration is safe for
             # existing rows: their new VLAN value defaults to zero.
@@ -184,14 +203,26 @@ def get_packets(iface, ip, params):
         SELECT p.id, p.captured_at, p.iface, p.proto, p.transport,
                p.src, p.dst, p.src_port, p.dst_port, p.length, p.owner,
                p.vlan_id, p.payload_hex,
-               COALESCE((SELECT d.domain FROM dns_records d
-                         WHERE d.ip_address=p.dst
-                         ORDER BY d.last_seen DESC LIMIT 1), p.dst) AS dns_name
+               CASE WHEN p.src=%s THEN p.dst ELSE p.src END AS remote_ip,
+               COALESCE(dns.domain, CASE WHEN p.src=%s THEN p.dst ELSE p.src END) AS dns_name,
+               enrichment.asn, enrichment.organization,
+               enrichment.country_code, enrichment.country,
+               enrichment.region, enrichment.city,
+               enrichment.reverse_dns, enrichment.status AS enrichment_status
         FROM packets p
+        LEFT JOIN (
+            SELECT ip_address,
+                   SUBSTRING_INDEX(GROUP_CONCAT(domain ORDER BY last_seen DESC), ',', 1) AS domain
+            FROM dns_records
+            GROUP BY ip_address
+        ) AS dns ON dns.ip_address =
+            CASE WHEN p.src=%s THEN p.dst ELSE p.src END
+        LEFT JOIN ip_enrichment AS enrichment ON enrichment.ip_address =
+            CASE WHEN p.src=%s THEN p.dst ELSE p.src END
         WHERE p.iface=%s AND (p.src=%s OR p.dst=%s)
         ORDER BY {sort_sql} {order}, p.id DESC
         LIMIT %s OFFSET %s
-    """, (iface, ip, ip, limit, offset))
+    """, (ip, ip, ip, ip, iface, ip, ip, limit, offset))
     total = query(
         "SELECT COUNT(*) AS total FROM packets WHERE iface=%s AND (src=%s OR dst=%s)",
         (iface, ip, ip),
