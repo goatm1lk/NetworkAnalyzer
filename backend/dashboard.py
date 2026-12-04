@@ -150,14 +150,19 @@ def interface_snapshot():
 def get_bandwidth(iface):
     """Return captured traffic history and rolling per-host rates."""
     timeline = query("""
-        SELECT FROM_UNIXTIME(FLOOR(UNIX_TIMESTAMP(window_start) / 60) * 60) AS bucket,
-               SUM(bytes) AS bytes_total,
-               SUM(packets) AS packet_count
-        FROM traffic_stats
-        WHERE iface = %s
-          AND window_start >= UTC_TIMESTAMP() - INTERVAL 60 MINUTE
-        GROUP BY FLOOR(UNIX_TIMESTAMP(window_start) / 60)
-        ORDER BY bucket ASC
+        SELECT FROM_UNIXTIME(minute_bucket * 60) AS bucket,
+               bytes_total,
+               packet_count
+        FROM (
+            SELECT FLOOR(UNIX_TIMESTAMP(window_start) / 60) AS minute_bucket,
+                   SUM(bytes) AS bytes_total,
+                   SUM(packets) AS packet_count
+            FROM traffic_stats
+            WHERE iface = %s
+              AND window_start >= UTC_TIMESTAMP() - INTERVAL 60 MINUTE
+            GROUP BY minute_bucket
+        ) AS minute_stats
+        ORDER BY minute_bucket ASC
     """, (iface,))
     for row in timeline:
         row["mbps"] = round((int(row["bytes_total"]) * 8) / 60 / 1_000_000, 4)
