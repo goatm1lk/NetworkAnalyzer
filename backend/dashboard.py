@@ -49,6 +49,38 @@ def ensure_schema():
                 except pymysql.err.OperationalError as exc:
                     if exc.args[0] != duplicate_code:
                         raise
+            # Analytics groups by VLAN, so the aggregate table must keep
+            # VLAN as part of its unique key. This migration is safe for
+            # existing rows: their new VLAN value defaults to zero.
+            cur.execute(
+                """
+                SELECT COUNT(*) FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE()
+                  AND TABLE_NAME = 'traffic_stats'
+                  AND COLUMN_NAME = 'vlan_id'
+                """
+            )
+            if cur.fetchone()[0] == 0:
+                cur.execute(
+                    "ALTER TABLE traffic_stats "
+                    "ADD COLUMN vlan_id SMALLINT UNSIGNED NOT NULL DEFAULT 0"
+                )
+
+            cur.execute(
+                """
+                SELECT COUNT(*) FROM information_schema.STATISTICS
+                WHERE TABLE_SCHEMA = DATABASE()
+                  AND TABLE_NAME = 'traffic_stats'
+                  AND INDEX_NAME = 'PRIMARY'
+                  AND COLUMN_NAME = 'vlan_id'
+                """
+            )
+            if cur.fetchone()[0] == 0:
+                cur.execute(
+                    "ALTER TABLE traffic_stats DROP PRIMARY KEY, "
+                    "ADD PRIMARY KEY "
+                    "(window_start, iface, proto, transport, vlan_id)"
+                )
     finally:
         conn.close()
 
