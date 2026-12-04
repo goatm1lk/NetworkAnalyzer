@@ -1,3 +1,4 @@
+import signal
 import threading
 
 from dashboard import ensure_schema, run_dashboard
@@ -41,6 +42,13 @@ def main():
         name="DataRetention",
         daemon=False,
     )
+
+    def request_shutdown(signum, frame):
+        print(f"\\n[SHUTDOWN] Signal {signum} received.")
+        capture_stop.set()
+
+    signal.signal(signal.SIGINT, request_shutdown)
+    signal.signal(signal.SIGTERM, request_shutdown)
 
     dashboard_thread.start()
     analytics_thread.start()
