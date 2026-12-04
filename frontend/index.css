@@ -264,3 +264,10 @@ tbody tr[data-host]:hover {
         grid-template-columns: 1fr
     }
 }
+.enrichment {
+    white-space: normal;
+    min-width: 240px;
+    max-width: 360px;
+    color: #b8c9df;
+    line-height: 1.45
+}
