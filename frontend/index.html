@@ -23,6 +23,24 @@
             <div class="stat"><label>Aggregate download</label><b id="down">—</b></div>
             <div class="stat"><label>Aggregate upload</label><b id="up">—</b></div>
         </div>
+        <section class="panel bandwidth-panel">
+            <div class="panelhead">Bandwidth overview <span class="muted">· <span id="bandwidthIface">ens19</span></span></div>
+            <div class="bandwidth-summary">
+                <div><label>Captured throughput · last 60 seconds</label><b id="currentBandwidth">—</b></div>
+                <div><label>Captured traffic · last 24 hours</label><b id="dailyBandwidth">—</b></div>
+                <div><label>Packets · last 24 hours</label><b id="dailyPackets">—</b></div>
+            </div>
+            <div class="chart-heading">Average captured throughput · Mbps per minute</div>
+            <div id="bandwidthChart" class="bandwidth-chart"><div class="empty">Loading bandwidth history…</div></div>
+            <div class="top-hosts-heading">Top hosts · rolling 60 seconds</div>
+            <div class="tablewrap">
+                <table>
+                    <thead><tr><th>Host</th><th>Upload</th><th>Download</th><th>Total</th></tr></thead>
+                    <tbody id="bandwidthHosts"><tr><td colspan="4" class="empty">Loading host bandwidth…</td></tr></tbody>
+                </table>
+            </div>
+            <div class="bandwidth-note">Rates are calculated from captured packet lengths. Host totals include traffic observed in either direction on the monitored interface.</div>
+        </section>
         <div class="section"><b>Network interfaces</b><span id="ifcount" class="muted"></span></div>
         <div id="interfaces" class="interfaces">
             <div class="empty">Loading…</div>
