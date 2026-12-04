@@ -44,7 +44,7 @@ def main():
     )
 
     def request_shutdown(signum, frame):
-        print(f"\\n[SHUTDOWN] Signal {signum} received.")
+        print(f"\n[SHUTDOWN] Signal {signum} received.")
         capture_stop.set()
 
     signal.signal(signal.SIGINT, request_shutdown)
