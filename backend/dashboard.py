@@ -36,15 +36,51 @@ def db_connection():
 
 
 def ensure_schema():
-    """Add payload storage to existing installations without touching packet rows."""
+    """Apply small additive schema updates without touching captured data."""
     conn = db_connection()
     try:
         with conn.cursor() as cur:
-            try:
-                cur.execute("ALTER TABLE packets ADD COLUMN payload_hex TEXT NULL")
-            except pymysql.err.OperationalError as exc:
-                if exc.args[0] != 1060:
-                    raise
+            for statement, duplicate_code in (
+                ("ALTER TABLE packets ADD COLUMN payload_hex TEXT NULL", 1060),
+                ("ALTER TABLE dns_observations ADD INDEX idx_dns_observed_at (observed_at)", 1061),
+            ):
+                try:
+                    cur.execute(statement)
+                except pymysql.err.OperationalError as exc:
+                    if exc.args[0] != duplicate_code:
+                        raise
+            # Analytics groups by VLAN, so the aggregate table must keep
+            # VLAN as part of its unique key. This migration is safe for
+            # existing rows: their new VLAN value defaults to zero.
+            cur.execute(
+                """
+                SELECT COUNT(*) FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE()
+                  AND TABLE_NAME = 'traffic_stats'
+                  AND COLUMN_NAME = 'vlan_id'
+                """
+            )
+            if cur.fetchone()[0] == 0:
+                cur.execute(
+                    "ALTER TABLE traffic_stats "
+                    "ADD COLUMN vlan_id SMALLINT UNSIGNED NOT NULL DEFAULT 0"
+                )
+
+            cur.execute(
+                """
+                SELECT COUNT(*) FROM information_schema.STATISTICS
+                WHERE TABLE_SCHEMA = DATABASE()
+                  AND TABLE_NAME = 'traffic_stats'
+                  AND INDEX_NAME = 'PRIMARY'
+                  AND COLUMN_NAME = 'vlan_id'
+                """
+            )
+            if cur.fetchone()[0] == 0:
+                cur.execute(
+                    "ALTER TABLE traffic_stats DROP PRIMARY KEY, "
+                    "ADD PRIMARY KEY "
+                    "(window_start, iface, proto, transport, vlan_id)"
+                )
     finally:
         conn.close()
 
@@ -275,12 +311,24 @@ class DashboardHandler(BaseHTTPRequestHandler):
         print("[DASHBOARD] " + fmt % args)
 
 
-def run_dashboard():
+def run_dashboard(stop_event=None):
     ensure_schema()
     server = ThreadingHTTPServer((HOST, PORT), DashboardHandler)
     server.daemon_threads = True
+    server.timeout = 0.5
     print(f"[DASHBOARD] Listening on http://{HOST}:{PORT}")
-    server.serve_forever()
+
+    try:
+        if stop_event is None:
+            server.serve_forever()
+        else:
+            # handle_request() respects the timeout, allowing the worker to
+            # notice shutdown without calling shutdown() from its own thread.
+            while not stop_event.is_set():
+                server.handle_request()
+    finally:
+        server.server_close()
+        print("[DASHBOARD] Server stopped.")
 
 if __name__ == "__main__":
     run_dashboard()

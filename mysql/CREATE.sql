@@ -26,10 +26,11 @@ CREATE TABLE IF NOT EXISTS traffic_stats (
     iface        VARCHAR(255) NOT NULL,
     proto        VARCHAR(8) NOT NULL,
     transport    VARCHAR(8) NOT NULL DEFAULT 'Other',
+    vlan_id      SMALLINT UNSIGNED NOT NULL DEFAULT 0,
     packets      BIGINT UNSIGNED NOT NULL DEFAULT 0,
     bytes        BIGINT UNSIGNED NOT NULL DEFAULT 0,
 
-    PRIMARY KEY (window_start, iface, proto, transport),
+    PRIMARY KEY (window_start, iface, proto, transport, vlan_id),
     KEY idx_iface_window (iface, window_start),
     KEY idx_window (window_start)
 ) ENGINE=InnoDB;
@@ -44,8 +45,10 @@ CREATE TABLE IF NOT EXISTS analytics_state (
 -- Add more indexes (e.g. on src, dst) only when you actually query by them;
 -- every extra index slows down inserts.
 
--- Retention example (run on a schedule, in chunks so it doesn't lock the table):
--- DELETE FROM packets WHERE captured_at < UTC_TIMESTAMP() - INTERVAL 14 DAY LIMIT 50000;
+-- Retention is handled by backend/retention.py when running backend/main.py.
+-- Defaults: packets and DNS history = 14 days; traffic_stats = 30 days.
+-- Override with PACKET_RETENTION_DAYS, DNS_RETENTION_DAYS,
+-- STATS_RETENTION_DAYS, RETENTION_INTERVAL_SECONDS, and RETENTION_BATCH_SIZE.
 
 CREATE TABLE IF NOT EXISTS dns_records (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -86,5 +89,6 @@ CREATE TABLE IF NOT EXISTS dns_observations (
     KEY idx_dns_observation_domain (
         domain,
         observed_at
-    )
+    ),
+    KEY idx_dns_observed_at (observed_at)
 ) ENGINE=InnoDB;

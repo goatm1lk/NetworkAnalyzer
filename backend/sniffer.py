@@ -296,6 +296,7 @@ def database_worker():
     conn = None
     batch = []
     stopping = False
+    shutdown_failures = 0
     last_flush = time.monotonic()
 
     while True:
@@ -318,12 +319,14 @@ def database_worker():
             or due
             or len(batch) >= BATCH_SIZE
         ):
-            previous_size = len(batch)
             conn = _flush(conn, batch)
             last_flush = time.monotonic()
 
             if stopping and batch:
-                # Keep retrying the remaining rows during graceful shutdown.
+                shutdown_failures += 1
+                if shutdown_failures >= 5:
+                    print(f"[WARN] Dropping {len(batch)} buffered packets after 5 failed shutdown flushes.")
+                    batch.clear()
                 continue
 
         if stopping and not batch:
@@ -388,6 +391,7 @@ def dns_database_worker():
     conn = None
     batch = []
     stopping = False
+    shutdown_failures = 0
     last_flush = time.monotonic()
 
     while True:
@@ -414,6 +418,10 @@ def dns_database_worker():
             last_flush = time.monotonic()
 
             if stopping and batch:
+                shutdown_failures += 1
+                if shutdown_failures >= 5:
+                    print(f"[WARN] Dropping {len(batch)} buffered DNS rows after 5 failed shutdown flushes.")
+                    batch.clear()
                 continue
 
         if stopping and not batch:
@@ -453,8 +461,9 @@ def get_capture_interfaces():
         if "loop" not in iface.lower()
     ]
 
-def start_continuous_capture(interfaces=None):
+def start_continuous_capture(interfaces=None, stop_event=None):
     interfaces = interfaces or get_capture_interfaces()
+    stop_event = stop_event or threading.Event()
 
     if not interfaces:
         print("[ERROR] No capture interfaces found.")
@@ -505,9 +514,7 @@ def start_continuous_capture(interfaces=None):
         return
 
     try:
-        while True:
-            time.sleep(10)
-
+        while not stop_event.wait(10):
             with dropped_lock:
                 dropped_count = dropped
 
@@ -520,6 +527,7 @@ def start_continuous_capture(interfaces=None):
 
     except KeyboardInterrupt:
         print("\n[SHUTDOWN] Stopping sniffers...")
+        stop_event.set()
 
     finally:
         for sniffer in sniffers:
