@@ -3,19 +3,18 @@
 # pip install scapy pymysql python-dotenv
 
 import os
+import ipaddress
 import queue
 import threading
 import time
 from datetime import datetime, timezone
-import ipaddress
 from dotenv import load_dotenv
 import pymysql
 from scapy.all import AsyncSniffer, get_if_list
 from scapy.layers.inet import IP, TCP, UDP, ICMP
 from scapy.layers.inet6 import IPv6
 from scapy.layers.l2 import ARP, Dot1Q
-from identify import identify_ip
-from scapy.layers.dns import DNS, DNSQR
+from scapy.layers.dns import DNS
 
 
 # ---------------------------------------------------------------- config ----
@@ -31,14 +30,6 @@ DB_CONFIG = dict(
     charset="utf8mb4",
     autocommit=False,
 )
-
-# Local IP addresses belonging to the monitored machine/network.
-# Example: sources=192.168.1.10,192.168.1.11
-sources = {
-    ip.strip()
-    for ip in os.getenv("sources", "").split(",")
-    if ip.strip()
-}
 
 BATCH_SIZE = 500
 FLUSH_INTERVAL = 1.0
@@ -96,28 +87,8 @@ def parse_packet(pkt, iface):
     if IP in pkt:
         proto, src, dst = "IPv4", pkt[IP].src, pkt[IP].dst
 
-        # Determine which endpoint is external.
-        external_ip = None
-
-        if src not in sources and dst in sources:
-            external_ip = src
-
-        elif dst not in sources and src in sources:
-            external_ip = dst
-
-        # Only attempt ASN identification for globally routable IPs.
-        if external_ip:
-            try:
-                address = ipaddress.ip_address(external_ip)
-
-                if address.is_global:
-                    owner = identify_ip(external_ip) or "Not Found"
-
-            except ValueError:
-                owner = "Not Found"
-
-            except Exception as e:
-                print(f"[WARN] Owner lookup failed for {external_ip}: {e}")
+        # Enrichment runs in a separate worker after packet persistence.
+        # Keep the capture callback limited to packet parsing and queueing.
 
     elif IPv6 in pkt:
         proto, src, dst = "IPv6", pkt[IPv6].src, pkt[IPv6].dst
@@ -163,12 +134,11 @@ def parse_packet(pkt, iface):
     )
 
 def extract_dns_records(pkt):
-    """Extract IPv4 and IPv6 address mappings from DNS responses."""
+    """Extract A/AAAA mappings, including aliases from CNAME chains."""
     if DNS not in pkt:
         return []
 
     dns = pkt[DNS]
-
     if dns.qr != 1 or not dns.ancount:
         return []
 
@@ -176,45 +146,57 @@ def extract_dns_records(pkt):
         float(pkt.time), tz=timezone.utc
     ).replace(tzinfo=None)
 
-    records = []
+    def decode_name(value):
+        if isinstance(value, bytes):
+            value = value.decode("utf-8", errors="replace")
+        return str(value).rstrip(".").lower()
+
+    cname_targets = {}
+    address_records = []
 
     for answer in dns.an:
-        record_type = {1: "A", 28: "AAAA"}.get(answer.type)
-
-        # Ignore CNAME, HTTPS/SVCB, and other record types for now.
-        if not record_type:
-            continue
-
         try:
-            raw_domain = answer.rrname
+            domain = decode_name(answer.rrname)
+            if not domain:
+                continue
 
-            if isinstance(raw_domain, bytes):
-                domain = raw_domain.decode("utf-8", errors="replace")
-            else:
-                domain = str(raw_domain)
+            if answer.type == 5:  # CNAME
+                cname_targets[domain] = decode_name(answer.rdata)
+                continue
 
-            domain = domain.rstrip(".").lower()
+            record_type = {1: "A", 28: "AAAA"}.get(answer.type)
+            if not record_type:
+                continue
 
             raw_ip = answer.rdata
-
             if isinstance(raw_ip, bytes):
                 raw_ip = raw_ip.decode("ascii")
-
             ip_address = str(ipaddress.ip_address(raw_ip))
-            ttl = int(answer.ttl)
-
-            if domain:
-                records.append((
-                    domain,
-                    ip_address,
-                    record_type,
-                    ttl,
-                    observed_at,
-                    observed_at,
-                ))
-
+            address_records.append((domain, ip_address, record_type, int(answer.ttl)))
         except (ValueError, TypeError, UnicodeError, AttributeError):
             continue
+
+    records = []
+    for domain, ip_address, record_type, ttl in address_records:
+        aliases = {domain}
+        current = domain
+
+        # Follow aliases pointing at this record, with a hard cap to avoid loops.
+        for _ in range(16):
+            parents = [
+                alias for alias, target in cname_targets.items()
+                if target == current and alias not in aliases
+            ]
+            if not parents:
+                break
+            aliases.update(parents)
+            current = parents[0]
+
+        for mapped_domain in aliases:
+            records.append((
+                mapped_domain, ip_address, record_type, ttl,
+                observed_at, observed_at,
+            ))
 
     return records
 
@@ -227,11 +209,6 @@ def make_callback(iface):
         with dropped_lock:
             captured_packets += 1
 
-        # Avoid capturing DNS queries generated by ASN identification.
-        if DNSQR in pkt:
-            qname = pkt[DNSQR].qname or b""
-            if b"asn.cymru.com" in qname:
-                return
         try:
             for record in extract_dns_records(pkt):
                 try:

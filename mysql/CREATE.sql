@@ -92,3 +92,20 @@ CREATE TABLE IF NOT EXISTS dns_observations (
     ),
     KEY idx_dns_observed_at (observed_at)
 ) ENGINE=InnoDB;
+
+-- Cached public IP enrichment. Populated by backend/ip_enrichment.py.
+CREATE TABLE IF NOT EXISTS ip_enrichment (
+    ip_address VARCHAR(45) NOT NULL PRIMARY KEY,
+    asn INT UNSIGNED NULL,
+    organization VARCHAR(255) NULL,
+    country_code CHAR(2) NULL,
+    country VARCHAR(100) NULL,
+    region VARCHAR(100) NULL,
+    city VARCHAR(100) NULL,
+    reverse_dns VARCHAR(253) NULL,
+    status VARCHAR(16) NOT NULL DEFAULT 'pending',
+    error VARCHAR(255) NULL,
+    last_checked DATETIME(6) NULL,
+    KEY idx_ip_enrichment_status (status),
+    KEY idx_ip_enrichment_checked (last_checked)
+) ENGINE=InnoDB;

@@ -287,6 +287,22 @@ function loadPackets() {
 
             $("packets").innerHTML = packets.map(function (packet) {
                 var payload = packet.payload_hex || "";
+                var location = [
+                    packet.city,
+                    packet.region,
+                    packet.country
+                ].filter(Boolean).join(", ");
+                var network = packet.organization || "";
+                if (packet.asn) network += (network ? " · " : "") + "AS" + packet.asn;
+                var enrichment = [
+                    network,
+                    location,
+                    packet.reverse_dns
+                ].filter(Boolean).join(" · ") || (
+                    packet.remote_ip
+                        ? "Enrichment pending"
+                        : "No enrichment data"
+                );
 
                 return `
                     <tr>
@@ -298,6 +314,10 @@ function loadPackets() {
 
                         <td>
                             ${esc(packet.dns_name || "—")}
+                        </td>
+
+                        <td class="enrichment">
+                            ${esc(enrichment)}
                         </td>
 
                         <td>
@@ -326,7 +346,7 @@ function loadPackets() {
                 `;
             }).join("") || `
                 <tr>
-                    <td colspan="7" class="empty">
+                    <td colspan="8" class="empty">
                         No packets found
                     </td>
                 </tr>

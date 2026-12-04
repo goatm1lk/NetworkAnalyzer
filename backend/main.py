@@ -2,6 +2,7 @@ import signal
 import threading
 
 from dashboard import ensure_schema, run_dashboard
+from ip_enrichment import run_enrichment
 from retention import run_retention
 from sniffer import get_capture_interfaces, start_continuous_capture
 from trafficAnalytics import run_analytics
@@ -22,6 +23,7 @@ def main():
     dashboard_stop = threading.Event()
     analytics_stop = threading.Event()
     retention_stop = threading.Event()
+    enrichment_stop = threading.Event()
     capture_stop = threading.Event()
 
     dashboard_thread = threading.Thread(
@@ -42,6 +44,12 @@ def main():
         name="DataRetention",
         daemon=False,
     )
+    enrichment_thread = threading.Thread(
+        target=run_enrichment,
+        args=(enrichment_stop,),
+        name="IPEnrichment",
+        daemon=False,
+    )
 
     def request_shutdown(signum, frame):
         print(f"\n[SHUTDOWN] Signal {signum} received.")
@@ -53,6 +61,7 @@ def main():
     dashboard_thread.start()
     analytics_thread.start()
     retention_thread.start()
+    enrichment_thread.start()
 
     try:
         # The sniffer owns its packet/DNS database workers and drains their
@@ -66,9 +75,11 @@ def main():
         dashboard_stop.set()
         analytics_stop.set()
         retention_stop.set()
+        enrichment_stop.set()
 
         analytics_thread.join()
         retention_thread.join()
+        enrichment_thread.join()
         dashboard_thread.join(timeout=5)
 
         print("[COMPLETE] NetworkAnalyzer stopped.")

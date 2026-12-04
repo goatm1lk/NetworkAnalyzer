@@ -6,10 +6,18 @@ DB_USER=
 DB_PASSWORD=
 DB_NAME=network_capture
 
-# Local IP addresses belonging to the monitored machine/network
-# Comma-separated, no spaces required
-sources=
-
 # NetworkAnalyzer capture interfaces
 CAPTURE_INTERFACES=
 ```
+# Local MaxMind GeoLite2 database paths (download separately with geoipupdate)
+GEOIP_ASN_DB=/usr/share/GeoIP/GeoLite2-ASN.mmdb
+GEOIP_CITY_DB=/usr/share/GeoIP/GeoLite2-City.mmdb
+
+# Background enrichment worker
+ENRICHMENT_DNS_TIMEOUT=2
+ENRICHMENT_POLL_SECONDS=3
+ENRICHMENT_SCAN_BATCH=2000
+
+# Dashboard (loopback only by default)
+DASHBOARD_HOST=127.0.0.1
+DASHBOARD_PORT=8080
