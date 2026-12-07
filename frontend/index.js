@@ -24,7 +24,26 @@ var isLoadingInterfaces = false;
 // =========================================
 // Formatting helpers
 // =========================================
+function formatPacketTime(timestamp) {
+    if (!timestamp) return "—";
 
+    // MySQL DATETIME values have no timezone marker.
+    // Tell JavaScript to interpret them as UTC.
+    const utcTimestamp = timestamp.endsWith("Z")
+        ? timestamp
+        : timestamp.replace(" ", "T") + "Z";
+
+    return new Date(utcTimestamp).toLocaleString("en-US", {
+        timeZone: "America/Los_Angeles",
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: true
+    });
+}
 function esc(value) {
     return String(value == null ? "" : value).replace(/[&<>"']/g, function (c) {
         return {
@@ -93,8 +112,8 @@ async function api(path) {
         headers: {
             Accept: "application/json"
         }
-    }).then(function(response) {
-        return response.json().then(function(data) {
+    }).then(function (response) {
+        return response.json().then(function (data) {
             if (!response.ok) {
                 throw new Error(data.error || "API error: " + response.status);
             }
@@ -124,31 +143,31 @@ function renderBandwidthChart(points) {
     var bottom = 30;
     var plotWidth = width - left - right;
     var plotHeight = height - top - bottom;
-    var maxValue = Math.max.apply(null, points.map(function(p) { return Number(p.mbps) || 0; }));
+    var maxValue = Math.max.apply(null, points.map(function (p) { return Number(p.mbps) || 0; }));
     maxValue = maxValue > 0 ? maxValue * 1.15 : 1;
-    var coords = points.map(function(point, index) {
+    var coords = points.map(function (point, index) {
         var x = left + (points.length === 1 ? plotWidth : index * plotWidth / (points.length - 1));
         var y = top + plotHeight - ((Number(point.mbps) || 0) / maxValue) * plotHeight;
         return x.toFixed(1) + "," + y.toFixed(1);
     });
-    var grid = [0, 0.5, 1].map(function(fraction) {
+    var grid = [0, 0.5, 1].map(function (fraction) {
         var y = top + plotHeight - fraction * plotHeight;
         var label = (maxValue * fraction).toFixed(2);
-        return '<line x1="' + left + '" y1="' + y + '" x2="' + (width-right) + '" y2="' + y + '" class="chart-grid"/>' +
-            '<text x="' + (left-8) + '" y="' + (y+4) + '" text-anchor="end" class="chart-label">' + label + '</text>';
+        return '<line x1="' + left + '" y1="' + y + '" x2="' + (width - right) + '" y2="' + y + '" class="chart-grid"/>' +
+            '<text x="' + (left - 8) + '" y="' + (y + 4) + '" text-anchor="end" class="chart-label">' + label + '</text>';
     }).join("");
     var first = points[0].bucket || "";
     var last = points[points.length - 1].bucket || "";
     chart.innerHTML = '<svg viewBox="0 0 ' + width + ' ' + height + '" role="img" aria-label="Captured network throughput over the last hour">' +
         grid + '<polyline points="' + coords.join(" ") + '" class="chart-line"/>' +
-        '<text x="' + left + '" y="' + (height-7) + '" class="chart-label">' + esc(String(first).slice(11,16)) + '</text>' +
-        '<text x="' + (width-right) + '" y="' + (height-7) + '" text-anchor="end" class="chart-label">' + esc(String(last).slice(11,16)) + '</text>' +
+        '<text x="' + left + '" y="' + (height - 7) + '" class="chart-label">' + esc(String(first).slice(11, 16)) + '</text>' +
+        '<text x="' + (width - right) + '" y="' + (height - 7) + '" text-anchor="end" class="chart-label">' + esc(String(last).slice(11, 16)) + '</text>' +
         '</svg>';
 }
 
 function loadBandwidth() {
     api("/api/bandwidth")
-        .then(function(data) {
+        .then(function (data) {
             clearError();
             if ($("bandwidthIface")) $("bandwidthIface").textContent = data.iface || "—";
             if ($("currentBandwidth")) $("currentBandwidth").textContent = Number(data.current_mbps || 0).toFixed(3) + " Mbps";
@@ -157,7 +176,7 @@ function loadBandwidth() {
             renderBandwidthChart(data.timeline || []);
 
             var hosts = data.top_hosts || [];
-            $("bandwidthHosts").innerHTML = hosts.map(function(item) {
+            $("bandwidthHosts").innerHTML = hosts.map(function (item) {
                 return '<tr><td class="ip">' + esc(item.ip) + '<div class="muted">' + esc(item.hostname || "Unknown") + '</div></td>' +
                     '<td class="up">' + Number(item.upload_mbps || 0).toFixed(3) + ' Mbps</td>' +
                     '<td class="down">' + Number(item.download_mbps || 0).toFixed(3) + ' Mbps</td>' +
@@ -199,7 +218,13 @@ function loadInterfaces() {
 
             if ($("updated")) {
                 $("updated").textContent = "· Updated " +
-                    new Date().toLocaleTimeString();
+                    new Date().toLocaleTimeString("en-US", {
+                        timeZone: "America/Los_Angeles",
+                        hour: "numeric",
+                        minute: "2-digit",
+                        second: "2-digit",
+                        hour12: true
+                    });
             }
 
             if ($("interfaces")) {
@@ -234,7 +259,7 @@ function loadInterfaces() {
                     `;
                 }).join("") || '<div class="empty">No interfaces found</div>';
 
-            
+
             }
         })
         .catch(err)
@@ -283,7 +308,7 @@ function loadHosts() {
                         <td>${esc(item.hostname || "Unknown")}</td>
                         <td>${Number(item.packet_count || 0).toLocaleString()}</td>
                         <td>${bytes(item.bytes_total)}</td>
-                        <td>${esc(item.last_seen || "—")}</td>
+                        <td>${esc(formatPacketTime(item.last_seen))}</td>
                     </tr>
                 `;
             }).join("") || `
@@ -359,14 +384,14 @@ function loadPackets() {
                     location,
                     packet.reverse_dns
                 ].filter(Boolean).join(" · ") || (
-                    packet.remote_ip
-                        ? "Enrichment pending"
-                        : "No enrichment data"
-                );
+                        packet.remote_ip
+                            ? "Enrichment pending"
+                            : "No enrichment data"
+                    );
 
                 return `
                     <tr>
-                        <td>${esc(packet.captured_at || "—")}</td>
+                        <td>${esc(formatPacketTime(packet.captured_at))}</td>
 
                         <td class="ip">
                             ${esc(packet.dst || "—")}
@@ -388,10 +413,10 @@ function loadPackets() {
 
                         <td>
                             ${esc(
-                                (packet.src_port == null ? "—" : packet.src_port) +
-                                " → " +
-                                (packet.dst_port == null ? "—" : packet.dst_port)
-                            )}
+                    (packet.src_port == null ? "—" : packet.src_port) +
+                    " → " +
+                    (packet.dst_port == null ? "—" : packet.dst_port)
+                )}
                         </td>
 
                         <td>
