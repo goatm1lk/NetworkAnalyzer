@@ -283,49 +283,124 @@ def get_hosts(iface):
 
     return query(sql, (iface, iface))
 
+
 def get_packets(iface, ip, params):
     sort_columns = {
-        "captured_at": "p.captured_at", "dst": "p.dst", "dns_name": "dns_name",
-        "length": "p.length", "proto": "p.proto", "transport": "p.transport",
-        "dst_port": "p.dst_port", "src": "p.src",
+        "captured_at": "p.captured_at",
+        "dst": "p.dst",
+        "dns_name": "dns_name",
+        "length": "p.length",
+        "proto": "p.proto",
+        "transport": "p.transport",
+        "dst_port": "p.dst_port",
+        "src": "p.src",
     }
+
     sort_key = params.get("sort", ["captured_at"])[0]
-    order = "ASC" if params.get("order", ["desc"])[0].lower() == "asc" else "DESC"
+    order = (
+        "ASC"
+        if params.get("order", ["desc"])[0].lower() == "asc"
+        else "DESC"
+    )
     sort_sql = sort_columns.get(sort_key, "p.captured_at")
+
     try:
         limit = min(max(int(params.get("limit", ["100"])[0]), 1), 500)
         offset = max(int(params.get("offset", ["0"])[0]), 0)
-    except ValueError:
+    except (ValueError, TypeError):
         limit, offset = 100, 0
+
     rows = query(f"""
-        SELECT p.id, p.captured_at, p.iface, p.proto, p.transport,
-               p.src, p.dst, p.src_port, p.dst_port, p.length, p.owner,
-               p.vlan_id, p.payload_hex,
-               CASE WHEN p.src=%s THEN p.dst ELSE p.src END AS remote_ip,
-               COALESCE(dns.domain, CASE WHEN p.src=%s THEN p.dst ELSE p.src END) AS dns_name,
-               enrichment.asn, enrichment.organization,
-               enrichment.country_code, enrichment.country,
-               enrichment.region, enrichment.city,
-               enrichment.reverse_dns, enrichment.status AS enrichment_status
+        SELECT
+            p.id,
+            p.captured_at,
+            p.iface,
+            p.proto,
+            p.transport,
+            p.src,
+            p.dst,
+            p.src_port,
+            p.dst_port,
+            p.length,
+            p.owner,
+            p.vlan_id,
+            p.payload_hex,
+
+            CASE
+                WHEN p.src = %s THEN p.dst
+                ELSE p.src
+            END AS remote_ip,
+
+            COALESCE(
+                dns.domain,
+                CASE
+                    WHEN p.src = %s THEN p.dst
+                    ELSE p.src
+                END
+            ) AS dns_name,
+
+            enrichment.asn,
+            enrichment.organization,
+            enrichment.country_code,
+            enrichment.country,
+            enrichment.region,
+            enrichment.city,
+            enrichment.reverse_dns,
+            enrichment.status AS enrichment_status
+
         FROM packets p
+
         LEFT JOIN (
-            SELECT ip_address,
-                   SUBSTRING_INDEX(GROUP_CONCAT(domain ORDER BY last_seen DESC), ',', 1) AS domain
+            SELECT
+                ip_address,
+                SUBSTRING_INDEX(
+                    GROUP_CONCAT(domain ORDER BY last_seen DESC),
+                    ',',
+                    1
+                ) AS domain
             FROM dns_records
             GROUP BY ip_address
-        ) AS dns ON dns.ip_address =
-            CASE WHEN p.src=%s THEN p.dst ELSE p.src END
-        LEFT JOIN ip_enrichment AS enrichment ON enrichment.ip_address =
-            CASE WHEN p.src=%s THEN p.dst ELSE p.src END
-        WHERE p.iface=%s AND (p.src=%s OR p.dst=%s)
+        ) AS dns
+            ON dns.ip_address =
+                CASE
+                    WHEN p.src = %s THEN p.dst
+                    ELSE p.src
+                END
+
+        LEFT JOIN ip_enrichment AS enrichment
+            ON enrichment.ip_address =
+                CASE
+                    WHEN p.src = %s THEN p.dst
+                    ELSE p.src
+                END
+
+        WHERE p.iface = %s
+          AND (p.src = %s OR p.dst = %s)
+          AND p.captured_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
+
         ORDER BY {sort_sql} {order}, p.id DESC
         LIMIT %s OFFSET %s
-    """, (ip, ip, ip, ip, iface, ip, ip, limit, offset))
-    total = query(
-        "SELECT COUNT(*) AS total FROM packets WHERE iface=%s AND (src=%s OR dst=%s)",
-        (iface, ip, ip),
-    )[0]["total"]
-    return {"items": rows, "total": total, "limit": limit, "offset": offset}
+
+    """, (
+        ip, ip, ip, ip,
+        iface, ip, ip,
+        limit, offset
+    ))
+
+    total = query("""
+        SELECT COUNT(*) AS total
+        FROM packets
+        WHERE iface = %s
+          AND (src = %s OR dst = %s)
+          AND captured_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
+    """, (iface, ip, ip))[0]["total"]
+
+    return {
+        "items": rows,
+        "total": total,
+        "limit": limit,
+        "offset": offset
+    }
 
 
 class DashboardHandler(BaseHTTPRequestHandler):
