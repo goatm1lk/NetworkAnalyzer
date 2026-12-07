@@ -236,44 +236,51 @@ def get_bandwidth(iface):
     }
 
 
+
 def get_hosts(iface):
-    return query("""
-        SELECT traffic.ip,
-               SUM(traffic.packet_count) AS packet_count,
-               SUM(traffic.bytes_total) AS bytes_total,
-               MAX(traffic.last_seen) AS last_seen,
-               COALESCE(dns.domain, traffic.ip) AS hostname
+    sql = """
+        SELECT
+            traffic.ip,
+            SUM(traffic.packet_count) AS packet_count,
+            SUM(traffic.bytes_total) AS bytes_total,
+            MAX(traffic.last_seen) AS last_seen,
+            COALESCE(MAX(dns.domain), traffic.ip) AS hostname
         FROM (
-            SELECT src AS ip, COUNT(*) AS packet_count,
-                   SUM(length) AS bytes_total, MAX(captured_at) AS last_seen
+            SELECT
+                src AS ip,
+                COUNT(*) AS packet_count,
+                SUM(length) AS bytes_total,
+                MAX(captured_at) AS last_seen
             FROM packets
-            WHERE iface=%s
-              AND src IS NOT NULL
-              AND INET_ATON(src) BETWEEN INET_ATON('192.168.0.0')
-                                     AND INET_ATON('192.168.255.255')
+            WHERE iface = %s
+              AND src LIKE '192.168.%%'
             GROUP BY src
 
             UNION ALL
 
-            SELECT dst AS ip, COUNT(*) AS packet_count,
-                   SUM(length) AS bytes_total, MAX(captured_at) AS last_seen
+            SELECT
+                dst AS ip,
+                COUNT(*) AS packet_count,
+                SUM(length) AS bytes_total,
+                MAX(captured_at) AS last_seen
             FROM packets
-            WHERE iface=%s
-              AND dst IS NOT NULL
-              AND INET_ATON(dst) BETWEEN INET_ATON('192.168.0.0')
-                                     AND INET_ATON('192.168.255.255')
+            WHERE iface = %s
+              AND dst LIKE '192.168.%%'
             GROUP BY dst
         ) AS traffic
-        LEFT JOIN (
-            SELECT ip_address,
-                   SUBSTRING_INDEX(GROUP_CONCAT(domain ORDER BY last_seen DESC), ',', 1) AS domain
-            FROM dns_records
-            GROUP BY ip_address
-        ) AS dns ON dns.ip_address = traffic.ip
-        GROUP BY traffic.ip, dns.domain
-        ORDER BY bytes_total DESC
+
+        LEFT JOIN dns_records AS dns
+            ON dns.ip_address = traffic.ip
+
+        GROUP BY traffic.ip
+
+        ORDER BY SUM(traffic.bytes_total) DESC
+
         LIMIT 500
-    """, (iface, iface))
+    """
+
+    return query(sql, (iface, iface))
+
 
 
 def get_packets(iface, ip, params):
