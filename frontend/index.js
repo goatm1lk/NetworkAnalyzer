@@ -234,11 +234,7 @@ function loadInterfaces() {
                     `;
                 }).join("") || '<div class="empty">No interfaces found</div>';
 
-                document.querySelectorAll("[data-iface]").forEach(function (button) {
-                    button.onclick = function () {
-                        selectIface(button.getAttribute("data-iface"));
-                    };
-                });
+            
             }
         })
         .catch(err)
@@ -434,6 +430,18 @@ function loadPackets() {
 // =========================================
 // Navigation
 // =========================================
+
+$("interfaces").addEventListener("click", function (event) {
+    var button = event.target.closest("[data-iface]");
+
+    if (!button) return;
+
+    var name = button.getAttribute("data-iface");
+
+    console.log("[Dashboard] Selected interface:", name);
+
+    selectIface(name);
+});
 
 $("back").onclick = function () {
     iface = null;
