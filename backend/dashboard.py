@@ -254,6 +254,7 @@ def get_hosts(iface):
             FROM packets
             WHERE iface = %s
               AND src LIKE '192.168.%%'
+              AND captured_at >= NOW() - INTERVAL 24 HOUR
             GROUP BY src
 
             UNION ALL
@@ -266,6 +267,7 @@ def get_hosts(iface):
             FROM packets
             WHERE iface = %s
               AND dst LIKE '192.168.%%'
+              AND captured_at >= NOW() - INTERVAL 24 HOUR
             GROUP BY dst
         ) AS traffic
 
@@ -280,8 +282,6 @@ def get_hosts(iface):
     """
 
     return query(sql, (iface, iface))
-
-
 
 def get_packets(iface, ip, params):
     sort_columns = {
