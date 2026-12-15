@@ -280,6 +280,14 @@ NetworkAnalyzer/
 └── requirements.txt
 ~~~
 
+## Tests
+
+Run the lightweight runtime-metrics unit tests from the repository root:
+
+~~~bash
+python -m unittest discover -s tests -v
+~~~
+
 ## Troubleshooting
 
 **No capture interfaces are available**
