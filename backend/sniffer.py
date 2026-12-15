@@ -15,6 +15,7 @@ from scapy.layers.inet import IP, TCP, UDP, ICMP
 from scapy.layers.inet6 import IPv6
 from scapy.layers.l2 import ARP, Dot1Q
 from scapy.layers.dns import DNS
+from runtime_metrics import record_packet, record_persisted
 
 
 # ---------------------------------------------------------------- config ----
@@ -209,6 +210,8 @@ def make_callback(iface):
         with dropped_lock:
             captured_packets += 1
 
+        packet_length = len(pkt)
+
         try:
             for record in extract_dns_records(pkt):
                 try:
@@ -220,16 +223,21 @@ def make_callback(iface):
         except Exception as e:
             print(f"[ERROR] DNS extraction failed on {iface}: {e}")
 
-        # Existing packet processing.
+        # Keep capture metrics separate from DNS queue pressure. A packet is
+        # counted as queued only after its parsed row enters the packet queue.
         try:
-            db_queue.put_nowait(parse_packet(pkt, iface))
+            row = parse_packet(pkt, iface)
+            db_queue.put_nowait(row)
+            record_packet(iface, packet_length, queued=True)
 
         except queue.Full:
             with dropped_lock:
                 dropped += 1
+            record_packet(iface, packet_length, dropped=True)
 
         except Exception as e:
             print(f"[ERROR] Failed parsing packet on {iface}: {e}")
+            record_packet(iface, packet_length, parse_error=True)
 
     return _on_packet
 # ------------------------------------------------------------- DB worker ----
@@ -247,6 +255,7 @@ def _flush(conn, batch):
             cur.executemany(INSERT_SQL, batch)
 
         conn.commit()
+        record_persisted(batch)
         batch.clear()
 
     except pymysql.MySQLError as e:
