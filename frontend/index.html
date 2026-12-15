@@ -41,6 +41,25 @@
             </div>
             <div class="bandwidth-note">Rates are calculated from captured packet lengths. Host totals include traffic observed in either direction on the monitored interface.</div>
         </section>
+        <section class="panel performance-panel">
+            <div class="panelhead">Runtime performance <span class="muted">· process-local metrics</span></div>
+            <div class="performance-summary">
+                <div><label>Packets captured since restart</label><b id="metricCaptured">—</b></div>
+                <div><label>Capture rate · rolling 60 seconds</label><b id="metricCapturePps">—</b></div>
+                <div><label>Packets committed to MySQL</label><b id="metricPersisted">—</b></div>
+                <div><label>Database write rate · rolling 60 seconds</label><b id="metricPersistedPps">—</b></div>
+                <div><label>Application queue drop rate</label><b id="metricDropRate">—</b></div>
+                <div><label>Capture process uptime</label><b id="metricUptime">—</b></div>
+            </div>
+            <div class="chart-heading">Dashboard API latency · recent requests</div>
+            <div class="tablewrap">
+                <table>
+                    <thead><tr><th>Endpoint</th><th>Requests</th><th>Average</th><th>p95</th><th>Maximum</th><th>5xx</th></tr></thead>
+                    <tbody id="apiMetrics"><tr><td colspan="6" class="empty">Collecting API performance data…</td></tr></tbody>
+                </table>
+            </div>
+            <div class="bandwidth-note">Capture counters reset when the application restarts. Queue drops count packets rejected by the application queue, not NIC or kernel capture drops. API latency excludes this metrics endpoint.</div>
+        </section>
         <div class="section"><b>Network interfaces</b><span id="ifcount" class="muted"></span></div>
         <div id="interfaces" class="interfaces">
             <div class="empty">Loading…</div>

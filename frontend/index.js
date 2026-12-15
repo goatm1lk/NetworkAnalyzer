@@ -187,6 +187,61 @@ function loadBandwidth() {
 }
 
 // =========================================
+// Runtime capture and API performance metrics
+// =========================================
+
+function formatDuration(seconds) {
+    seconds = Math.max(0, Math.floor(Number(seconds) || 0));
+    var hours = Math.floor(seconds / 3600);
+    var minutes = Math.floor((seconds % 3600) / 60);
+    var remainder = seconds % 60;
+    if (hours) return hours + "h " + minutes + "m";
+    if (minutes) return minutes + "m " + remainder + "s";
+    return remainder + "s";
+}
+
+function loadMetrics() {
+    api("/api/metrics")
+        .then(function (data) {
+            var capture = data.capture || {};
+            var totals = capture.totals || {};
+            var apiMetrics = (data.api || {}).endpoints || {};
+
+            $("metricCaptured").textContent =
+                Number(totals.captured_packets || 0).toLocaleString();
+            $("metricCapturePps").textContent =
+                Number(totals.captured_pps_60s || 0).toLocaleString("en-US", { maximumFractionDigits: 1 }) + " pps";
+            $("metricPersisted").textContent =
+                Number(totals.persisted_packets || 0).toLocaleString();
+            $("metricPersistedPps").textContent =
+                Number(totals.persisted_pps_60s || 0).toLocaleString("en-US", { maximumFractionDigits: 1 }) + " pps";
+            $("metricDropRate").textContent =
+                Number(totals.queue_drop_rate_percent || 0).toFixed(3) + "%";
+            $("metricUptime").textContent = formatDuration(capture.uptime_seconds);
+
+            var rows = Object.keys(apiMetrics).map(function (endpoint) {
+                var item = apiMetrics[endpoint];
+                var statusCounts = item.status_counts || {};
+                var serverErrors = Object.keys(statusCounts).reduce(function (sum, code) {
+                    return Number(code) >= 500 ? sum + Number(statusCounts[code]) : sum;
+                }, 0);
+                return '<tr>' +
+                    '<td class="ip">' + esc(endpoint) + '</td>' +
+                    '<td>' + Number(item.request_count || 0).toLocaleString() + '</td>' +
+                    '<td>' + Number(item.avg_ms_recent || 0).toFixed(2) + ' ms</td>' +
+                    '<td>' + Number(item.p95_ms_recent || 0).toFixed(2) + ' ms</td>' +
+                    '<td>' + Number(item.max_ms_recent || 0).toFixed(2) + ' ms</td>' +
+                    '<td>' + serverErrors.toLocaleString() + '</td>' +
+                    '</tr>';
+            }).join("");
+
+            $("apiMetrics").innerHTML = rows ||
+                '<tr><td colspan="6" class="empty">No API requests measured yet</td></tr>';
+        })
+        .catch(err);
+}
+
+// =========================================
 // Network interfaces
 // =========================================
 
@@ -520,6 +575,7 @@ $("next").onclick = function () {
 function startDashboard() {
     loadInterfaces();
     loadBandwidth();
+    loadMetrics();
 
     if (refreshTimer) {
         clearInterval(refreshTimer);
@@ -530,6 +586,7 @@ function startDashboard() {
     }, 2000);
 
     setInterval(loadBandwidth, 5000);
+    setInterval(loadMetrics, 5000);
 }
 
 startDashboard();

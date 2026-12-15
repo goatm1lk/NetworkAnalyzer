@@ -16,6 +16,7 @@ The application is designed to run on a Linux server with access to the network 
 - **Packet history:** Inspect per-host packet activity, including protocol, ports, packet size, DNS name, and available public-IP enrichment.
 - **Public IP enrichment:** Optionally look up ASN/organization, approximate GeoIP location, and reverse DNS for globally routable IP addresses.
 - **Background workers:** Run packet capture, traffic aggregation, IP enrichment, and database retention under one application entry point.
+- **Runtime observability:** Inspect capture PPS, MySQL-committed packet rates, application queue drops, and dashboard API latency (average, p50, p95, and maximum).
 - **Configurable retention:** By default, packet and DNS history is retained for 14 days and traffic aggregates for 30 days.
 
 ## Technology stack
@@ -32,6 +33,8 @@ The application is designed to run on a Linux server with access to the network 
 | Deployment environment | Linux / Ubuntu |
 
 ## Architecture
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the infrastructure diagram and component responsibilities.
 
 1. The capture worker listens on each configured network interface.
 2. Scapy parses packets and places packet and DNS data into bounded queues.
@@ -163,9 +166,13 @@ http://127.0.0.1:8080/api/health
 
 The dashboard exposes the following read-only GET endpoints:
 
+The `/api/metrics` endpoint is intended for runtime diagnostics. Its counters reset when the process restarts; it does not replace historical packet records in MySQL. API latency samples are held in memory (up to 1,000 recent requests per route), and the metrics endpoint excludes its own requests.
+
+
 | Endpoint | Description |
 | --- | --- |
 | /api/health | Returns a basic dashboard health response. |
+| /api/metrics | Returns process-local packet capture throughput, application queue-drop counters, MySQL commit rates, and recent API latency statistics. |
 | /api/interfaces | Returns operating-system interface traffic counters and rates. |
 | /api/bandwidth?iface=ens19 | Returns bandwidth and captured-traffic statistics for an interface. |
 | /api/hosts?iface=ens19 | Returns hosts observed on the specified interface. |
@@ -271,6 +278,14 @@ NetworkAnalyzer/
 ├── DASHBOARD.md                # Dashboard-specific documentation
 ├── exampleenv                  # Example environment configuration
 └── requirements.txt
+~~~
+
+## Tests
+
+Run the lightweight runtime-metrics unit tests from the repository root:
+
+~~~bash
+python -m unittest discover -s tests -v
 ~~~
 
 ## Troubleshooting

@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urlparse
 
 import psutil
 import pymysql
+from runtime_metrics import get_api_metrics, get_capture_metrics, record_api_request
 from dotenv import load_dotenv
 import mimetypes
 from pathlib import Path
@@ -423,6 +424,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.send_response(204)
         self.end_headers()
     def send_json(self, data, status=200):
+        self._response_status = status
         body = json.dumps(data, default=str).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -435,6 +437,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlparse(self.path)
         params = parse_qs(parsed.query)
+        request_started = time.perf_counter()
+        self._response_status = 200
 
         try:
             if parsed.path == "/api/bandwidth":
@@ -463,6 +467,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
             elif parsed.path == "/api/health":
                 self.send_json({"ok": True})
 
+            elif parsed.path == "/api/metrics":
+                self.send_json({
+                    "capture": get_capture_metrics(),
+                    "api": get_api_metrics(),
+                })
+
             elif parsed.path.startswith("/api/"):
                 self.send_json({"error": "API endpoint not found"}, 404)
 
@@ -480,6 +490,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 "error": "Dashboard request failed",
                 "detail": str(exc)
             }, 500)
+
+        finally:
+            # Do not include /api/metrics in its own measurements.
+            if parsed.path.startswith("/api/") and parsed.path != "/api/metrics":
+                duration_ms = (time.perf_counter() - request_started) * 1000
+                record_api_request(
+                    parsed.path,
+                    duration_ms,
+                    getattr(self, "_response_status", 500),
+                )
 
     def serve_frontend(self):
         frontend_dir = (

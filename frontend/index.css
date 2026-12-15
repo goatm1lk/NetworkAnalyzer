@@ -335,3 +335,37 @@ tbody tr[data-host]:hover {
         grid-template-columns: 1fr;
     }
 }
+
+.performance-panel {
+    margin: 24px 0;
+}
+.performance-summary {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+    padding: 16px 18px 10px;
+}
+.performance-summary label {
+    display: block;
+    color: var(--muted);
+    font-size: 11px;
+}
+.performance-summary b {
+    display: block;
+    margin-top: 3px;
+    font-size: 18px;
+    font-variant-numeric: tabular-nums;
+}
+.performance-panel table {
+    margin-bottom: 4px;
+}
+@media(max-width:850px) {
+    .performance-summary {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+@media(max-width:520px) {
+    .performance-summary {
+        grid-template-columns: 1fr;
+    }
+}
