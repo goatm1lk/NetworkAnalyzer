@@ -329,7 +329,7 @@ def get_packets(iface, ip, params):
 
     # Keyset mode applies to the primary chronological sort. It intentionally
     # avoids a COUNT(*) over the full 24-hour host match set.
-    cursor_mode = sort_key == "captured_at" and bool(cursor_time) and cursor_id > 0
+    cursor_mode = sort_key == "captured_at"
     direction = params.get("direction", ["next"])[0].lower()
     if direction not in ("next", "prev"):
         direction = "next"
