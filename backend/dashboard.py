@@ -286,6 +286,13 @@ def get_hosts(iface):
 
 
 def get_packets(iface, ip, params):
+    """Return recent packets for a host using the source/destination indexes.
+
+    Source and destination predicates are separate UNION branches so MySQL can
+    use idx_packets_iface_src_time and idx_packets_iface_dst_time independently.
+    DNS is resolved with an indexed, per-remote-IP lookup rather than grouping
+    the entire dns_records table for every API request.
+    """
     sort_columns = {
         "captured_at": "p.captured_at",
         "dst": "p.dst",
@@ -326,20 +333,26 @@ def get_packets(iface, ip, params):
             p.owner,
             p.vlan_id,
             p.payload_hex,
-
             CASE
                 WHEN p.src = %s THEN p.dst
                 ELSE p.src
             END AS remote_ip,
-
             COALESCE(
-                dns.domain,
+                (
+                    SELECT dns.domain
+                    FROM dns_records AS dns
+                    WHERE dns.ip_address = CASE
+                        WHEN p.src = %s THEN p.dst
+                        ELSE p.src
+                    END
+                    ORDER BY dns.last_seen DESC
+                    LIMIT 1
+                ),
                 CASE
                     WHEN p.src = %s THEN p.dst
                     ELSE p.src
                 END
             ) AS dns_name,
-
             enrichment.asn,
             enrichment.organization,
             enrichment.country_code,
@@ -348,53 +361,60 @@ def get_packets(iface, ip, params):
             enrichment.city,
             enrichment.reverse_dns,
             enrichment.status AS enrichment_status
-
-        FROM packets p
-
-        LEFT JOIN (
+        FROM (
             SELECT
-                ip_address,
-                SUBSTRING_INDEX(
-                    GROUP_CONCAT(domain ORDER BY last_seen DESC),
-                    ',',
-                    1
-                ) AS domain
-            FROM dns_records
-            GROUP BY ip_address
-        ) AS dns
-            ON dns.ip_address =
-                CASE
-                    WHEN p.src = %s THEN p.dst
-                    ELSE p.src
-                END
+                id, captured_at, iface, proto, transport,
+                src, dst, src_port, dst_port, length,
+                owner, vlan_id, payload_hex
+            FROM packets
+            WHERE iface = %s
+              AND src = %s
+              AND captured_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
 
+            UNION
+
+            SELECT
+                id, captured_at, iface, proto, transport,
+                src, dst, src_port, dst_port, length,
+                owner, vlan_id, payload_hex
+            FROM packets
+            WHERE iface = %s
+              AND dst = %s
+              AND captured_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
+        ) AS p
         LEFT JOIN ip_enrichment AS enrichment
-            ON enrichment.ip_address =
-                CASE
-                    WHEN p.src = %s THEN p.dst
-                    ELSE p.src
-                END
-
-        WHERE p.iface = %s
-          AND (p.src = %s OR p.dst = %s)
-          AND p.captured_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
-
-        ORDER BY {sort_sql} {order}, p.id DESC
+            ON enrichment.ip_address = CASE
+                WHEN p.src = %s THEN p.dst
+                ELSE p.src
+            END
+        ORDER BY {sort_sql} {order}, p.id {order}
         LIMIT %s OFFSET %s
-
     """, (
-        ip, ip, ip, ip,
-        iface, ip, ip,
-        limit, offset
+        ip, ip, ip,
+        iface, ip,
+        iface, ip,
+        ip,
+        limit, offset,
     ))
 
     total = query("""
         SELECT COUNT(*) AS total
-        FROM packets
-        WHERE iface = %s
-          AND (src = %s OR dst = %s)
-          AND captured_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
-    """, (iface, ip, ip))[0]["total"]
+        FROM (
+            SELECT id
+            FROM packets
+            WHERE iface = %s
+              AND src = %s
+              AND captured_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
+
+            UNION
+
+            SELECT id
+            FROM packets
+            WHERE iface = %s
+              AND dst = %s
+              AND captured_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
+        ) AS matching_packets
+    """, (iface, ip, iface, ip))[0]["total"]
 
     return {
         "items": rows,
