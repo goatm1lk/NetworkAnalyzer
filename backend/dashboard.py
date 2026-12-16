@@ -387,7 +387,7 @@ def get_packets(iface, ip, params):
                 WHEN p.src = %s THEN p.dst
                 ELSE p.src
             END
-        ORDER BY {sort_sql} {order}, p.id {order}
+        ORDER BY {sort_sql} {order}, p.id DESC
         LIMIT %s OFFSET %s
     """, (
         ip, ip, ip,
