@@ -459,7 +459,7 @@ function loadPackets() {
                     packetPageIndex += 1;
                 }
                 packetHasMore = requestDirection === "prev"
-                    ? packetPageIndex > 0
+                    ? true
                     : Boolean(data.has_more);
             } else {
                 packetHasMore = Boolean(data.has_more);
