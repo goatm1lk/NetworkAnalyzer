@@ -299,12 +299,7 @@ def get_hosts(iface):
 
 
 def get_packets(iface, ip, params):
-    """Return a bounded packet page.
-
-    The default captured_at ordering uses keyset pagination on (captured_at, id)
-    so deep navigation does not scan/discard OFFSET rows or count the full match
-    set. Non-time sorts retain offset pagination for compatibility.
-    """
+    """Return a bounded packet page using indexed keyset seeks by default."""
     sort_columns = {
         "captured_at": "p.captured_at",
         "dst": "p.dst",
@@ -327,25 +322,27 @@ def get_packets(iface, ip, params):
     except (ValueError, TypeError):
         limit, offset, cursor_id, cursor_time = 100, 0, 0, ""
 
-    # Keyset mode applies to the primary chronological sort. It intentionally
-    # avoids a COUNT(*) over the full 24-hour host match set.
-    cursor_mode = sort_key == "captured_at"
     direction = params.get("direction", ["next"])[0].lower()
     if direction not in ("next", "prev"):
         direction = "next"
+    cursor_mode = sort_key == "captured_at"
     query_order = order
-    cursor_clause = ""
-    cursor_params = []
-    if cursor_mode:
-        # For descending order, next means older and prev means newer.
-        forward = (order == "DESC" and direction == "next") or (order == "ASC" and direction == "prev")
-        comparator = "<" if forward else ">"
-        cursor_clause = f" AND (p.captured_at {comparator} %s OR (p.captured_at = %s AND p.id {comparator} %s))"
-        cursor_params = [cursor_time, cursor_time, cursor_id]
-        if direction == "prev":
-            query_order = "ASC" if order == "DESC" else "DESC"
+    if cursor_mode and direction == "prev":
+        query_order = "ASC" if order == "DESC" else "DESC"
 
-    base_sql = """
+    # Put cursor boundaries into each indexed UNION branch. Applying them only
+    # outside a UNION-derived table can force MySQL to materialize many rows.
+    cursor_filter = ""
+    cursor_values = []
+    if cursor_mode and cursor_time and cursor_id > 0:
+        comparator = "<" if query_order == "DESC" else ">"
+        cursor_filter = (
+            f" AND (captured_at {comparator} %s"
+            f" OR (captured_at = %s AND id {comparator} %s))"
+        )
+        cursor_values = [cursor_time, cursor_time, cursor_id]
+
+    select_sql = """
         SELECT
             p.id, p.captured_at, p.iface, p.proto, p.transport,
             p.src, p.dst, p.src_port, p.dst_port, p.length,
@@ -366,37 +363,27 @@ def get_packets(iface, ip, params):
             FROM packets
             WHERE iface = %s AND src = %s
               AND captured_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
+    """ + cursor_filter + """
             UNION
             SELECT id, captured_at, iface, proto, transport, src, dst,
                    src_port, dst_port, length, owner, vlan_id, payload_hex
             FROM packets
             WHERE iface = %s AND dst = %s
               AND captured_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
+    """ + cursor_filter + """
         ) AS p
         LEFT JOIN ip_enrichment AS enrichment
           ON enrichment.ip_address = CASE WHEN p.src = %s THEN p.dst ELSE p.src END
-        WHERE 1=1
     """
-    params_sql = [ip, ip, ip, iface, ip, iface, ip, ip]
+    sql_params = [ip, ip, ip, iface, ip] + cursor_values + [iface, ip] + cursor_values + [ip]
 
     if cursor_mode:
-        # First page needs no cursor; subsequent pages seek from a stable
-        # (captured_at, id) boundary rather than scanning OFFSET rows.
-        if cursor_time and cursor_id > 0:
-            comparator = "<" if query_order == "DESC" else ">"
-            cursor_sql = f"""
-                SELECT * FROM ({base_sql}) AS p
-                WHERE (p.captured_at {comparator} %s
-                   OR (p.captured_at = %s AND p.id {comparator} %s))
-                ORDER BY p.captured_at {query_order}, p.id {query_order}
-                LIMIT %s
-            """
-            rows = query(cursor_sql, params_sql + [cursor_time, cursor_time, cursor_id, limit + 1])
-        else:
-            rows = query(
-                f"{base_sql} ORDER BY p.captured_at {order}, p.id {order} LIMIT %s",
-                params_sql + [limit + 1],
-            )
+        # Request one extra record to know if another page exists; do not COUNT
+        # the full packet set. Reverse prev-page results back to display order.
+        rows = query(
+            f"{select_sql} ORDER BY p.captured_at {query_order}, p.id {query_order} LIMIT %s",
+            sql_params + [limit + 1],
+        )
         has_more = len(rows) > limit
         rows = rows[:limit]
         if direction == "prev":
@@ -409,12 +396,10 @@ def get_packets(iface, ip, params):
             "direction": direction,
         }
 
-    rows = query(f"""
-        {base_sql}
-        ORDER BY {sort_sql} {order}, p.id DESC
-        LIMIT %s OFFSET %s
-    """, params_sql + [limit, offset])
-
+    rows = query(
+        f"{select_sql} ORDER BY {sort_sql} {order}, p.id DESC LIMIT %s OFFSET %s",
+        sql_params + [limit, offset],
+    )
     total = query("""
         SELECT COUNT(*) AS total
         FROM (
@@ -427,8 +412,10 @@ def get_packets(iface, ip, params):
               AND captured_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
         ) AS matching_packets
     """, (iface, ip, iface, ip))[0]["total"]
-
-    return {"items": rows, "total": total, "limit": limit, "offset": offset, "has_more": offset + len(rows) < total, "cursor_mode": False}
+    return {
+        "items": rows, "total": total, "limit": limit, "offset": offset,
+        "has_more": offset + len(rows) < total, "cursor_mode": False,
+    }
 
 
 class DashboardHandler(BaseHTTPRequestHandler):
