@@ -16,7 +16,7 @@ var host = null;
 var page = 0;
 var sort = "captured_at";
 var order = "desc";
-var total = 0;
+var total = 0;\nvar packetCursor = null;\nvar packetCursorStack = [];\nvar packetDirection = "next";\nvar packetHasMore = false;\nvar currentPacketPage = [];
 
 var refreshTimer = null;
 var isLoadingInterfaces = false;
@@ -409,100 +409,64 @@ function selectHost(ip) {
 function loadPackets() {
     if (!iface || !host) return;
 
+    var cursorMode = sort === "captured_at";
     var query = new URLSearchParams({
         iface: iface,
         ip: host,
         sort: sort,
         order: order,
-        limit: "100",
-        offset: String(page * 100)
+        limit: "100"
     });
+
+    if (cursorMode) {
+        if (packetCursor) {
+            query.set("cursor_time", packetCursor.captured_at);
+            query.set("cursor_id", String(packetCursor.id));
+            query.set("direction", packetDirection);
+        }
+    } else {
+        query.set("offset", String(page * 100));
+    }
 
     api("/api/packets?" + query.toString())
         .then(function (data) {
             clearError();
-
             var packets = data.items || [];
             total = Number(data.total) || 0;
+            packetHasMore = Boolean(data.has_more);
 
             $("packets").innerHTML = packets.map(function (packet) {
                 var payload = packet.payload_hex || "";
-                var location = [
-                    packet.city,
-                    packet.region,
-                    packet.country
-                ].filter(Boolean).join(", ");
+                var location = [packet.city, packet.region, packet.country].filter(Boolean).join(", ");
                 var network = packet.organization || "";
                 if (packet.asn) network += (network ? " · " : "") + "AS" + packet.asn;
-                var enrichment = [
-                    network,
-                    location,
-                    packet.reverse_dns
-                ].filter(Boolean).join(" · ") || (
-                        packet.remote_ip
-                            ? "Enrichment pending"
-                            : "No enrichment data"
-                    );
-
+                var enrichment = [network, location, packet.reverse_dns].filter(Boolean).join(" · ") ||
+                    (packet.remote_ip ? "Enrichment pending" : "No enrichment data");
                 return `
                     <tr>
                         <td>${esc(formatPacketTime(packet.captured_at))}</td>
-
-                        <td class="ip">
-                            ${esc(packet.dst || "—")}
-                        </td>
-
-                        <td>
-                            ${esc(packet.dns_name || "—")}
-                        </td>
-
-                        <td class="enrichment">
-                            ${esc(enrichment)}
-                        </td>
-
-                        <td>
-                            <span class="tag">
-                                ${esc(packet.transport || packet.proto || "Other")}
-                            </span>
-                        </td>
-
-                        <td>
-                            ${esc(
-                    (packet.src_port == null ? "—" : packet.src_port) +
-                    " → " +
-                    (packet.dst_port == null ? "—" : packet.dst_port)
-                )}
-                        </td>
-
-                        <td>
-                            ${Number(packet.length || 0).toLocaleString()} B
-                        </td>
-
-                        <td class="payload"
-                            title="${esc(payload || "No payload captured")}">
-                            ${esc(payload ? payload.slice(0, 90) : "—")}
-                        </td>
+                        <td class="ip">${esc(packet.dst || "—")}</td>
+                        <td>${esc(packet.dns_name || "—")}</td>
+                        <td class="enrichment">${esc(enrichment)}</td>
+                        <td><span class="tag">${esc(packet.transport || packet.proto || "Other")}</span></td>
+                        <td>${esc((packet.src_port == null ? "—" : packet.src_port) + " → " + (packet.dst_port == null ? "—" : packet.dst_port))}</td>
+                        <td>${Number(packet.length || 0).toLocaleString()} B</td>
+                        <td class="payload" title="${esc(payload || "No payload captured")}">${esc(payload ? payload.slice(0, 90) : "—")}</td>
                     </tr>
                 `;
-            }).join("") || `
-                <tr>
-                    <td colspan="8" class="empty">
-                        No packets found
-                    </td>
-                </tr>
-            `;
+            }).join("") || '<tr><td colspan="8" class="empty">No packets found</td></tr>';
 
-            var pages = Math.max(1, Math.ceil(total / 100));
-
-            $("pageinfo").textContent =
-                total.toLocaleString() +
-                " packets · Page " +
-                (page + 1) +
-                " of " +
-                pages;
-
-            $("prev").disabled = page === 0;
-            $("next").disabled = (page + 1) * 100 >= total;
+            if (cursorMode) {
+                $("pageinfo").textContent = "Showing " + packets.length.toLocaleString() + " packets" +
+                    (packetHasMore ? " · more available" : " · end of results");
+                $("prev").disabled = packetCursorStack.length === 0;
+                $("next").disabled = !packetHasMore || packets.length === 0;
+            } else {
+                var pages = Math.max(1, Math.ceil(total / 100));
+                $("pageinfo").textContent = total.toLocaleString() + " packets · Page " + (page + 1) + " of " + pages;
+                $("prev").disabled = page === 0;
+                $("next").disabled = (page + 1) * 100 >= total;
+            }
         })
         .catch(err);
 }
@@ -557,13 +521,35 @@ document.querySelectorAll(".sort").forEach(function (button) {
 // =========================================
 
 $("prev").onclick = function () {
+    if (sort === "captured_at") {
+        if (!packetCursorStack.length) return;
+        packetCursor = packetCursorStack.pop();
+        packetDirection = "prev";
+        loadPackets();
+        packetCursor = null;
+        packetDirection = "next";
+        return;
+    }
     page = Math.max(0, page - 1);
     loadPackets();
 };
 
 $("next").onclick = function () {
+    if (sort === "captured_at") {
+        if (!packetHasMore) return;
+        var lastRow = $("packets").lastElementChild;
+        if (!lastRow) return;
+        // Cursor state is derived from the last packet returned; data attributes
+        // are set by the renderer below.
+        var lastPacket = currentPacketPage[currentPacketPage.length - 1];
+        if (!lastPacket) return;
+        packetCursorStack.push(packetCursor);
+        packetCursor = { captured_at: lastPacket.captured_at, id: lastPacket.id };
+        packetDirection = "next";
+        loadPackets();
+        return;
+    }
     if ((page + 1) * 100 >= total) return;
-
     page++;
     loadPackets();
 };
