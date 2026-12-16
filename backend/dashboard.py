@@ -380,16 +380,23 @@ def get_packets(iface, ip, params):
     params_sql = [ip, ip, ip, iface, ip, iface, ip, ip]
 
     if cursor_mode:
-        # Cursor predicates are evaluated against the UNION result; captured_at/id
-        # make ordering deterministic even when multiple packets share a timestamp.
-        cursor_sql = f"""
-            SELECT * FROM ({base_sql}) AS p
-            WHERE (p.captured_at {('<' if query_order == 'DESC' else '>')} %s
-               OR (p.captured_at = %s AND p.id {('<' if query_order == 'DESC' else '>')} %s))
-            ORDER BY p.captured_at {query_order}, p.id {query_order}
-            LIMIT %s
-        """
-        rows = query(cursor_sql, params_sql + [cursor_time, cursor_time, cursor_id, limit + 1])
+        # First page needs no cursor; subsequent pages seek from a stable
+        # (captured_at, id) boundary rather than scanning OFFSET rows.
+        if cursor_time and cursor_id > 0:
+            comparator = "<" if query_order == "DESC" else ">"
+            cursor_sql = f"""
+                SELECT * FROM ({base_sql}) AS p
+                WHERE (p.captured_at {comparator} %s
+                   OR (p.captured_at = %s AND p.id {comparator} %s))
+                ORDER BY p.captured_at {query_order}, p.id {query_order}
+                LIMIT %s
+            """
+            rows = query(cursor_sql, params_sql + [cursor_time, cursor_time, cursor_id, limit + 1])
+        else:
+            rows = query(
+                f"{base_sql} ORDER BY p.captured_at {order}, p.id {order} LIMIT %s",
+                params_sql + [limit + 1],
+            )
         has_more = len(rows) > limit
         rows = rows[:limit]
         if direction == "prev":
