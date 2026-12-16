@@ -433,7 +433,7 @@ function loadPackets() {
             clearError();
             var packets = data.items || [];
             total = Number(data.total) || 0;
-            packetHasMore = Boolean(data.has_more);
+            packetHasMore = Boolean(data.has_more) || packetDirection === "prev";
 
             $("packets").innerHTML = packets.map(function (packet) {
                 var payload = packet.payload_hex || "";
@@ -522,8 +522,12 @@ document.querySelectorAll(".sort").forEach(function (button) {
 
 $("prev").onclick = function () {
     if (sort === "captured_at") {
-        if (!packetCursorStack.length) return;
-        packetCursor = packetCursorStack.pop();
+        if (!packetCursorStack.length || !currentPacketPage.length) return;
+        packetCursorStack.pop();
+        packetCursor = {
+            captured_at: currentPacketPage[0].captured_at,
+            id: currentPacketPage[0].id
+        };
         packetDirection = "prev";
         loadPackets();
         packetCursor = null;
@@ -543,7 +547,7 @@ $("next").onclick = function () {
         // are set by the renderer below.
         var lastPacket = currentPacketPage[currentPacketPage.length - 1];
         if (!lastPacket) return;
-        packetCursorStack.push(packetCursor);
+        packetCursorStack.push(true);
         packetCursor = { captured_at: lastPacket.captured_at, id: lastPacket.id };
         packetDirection = "next";
         loadPackets();
