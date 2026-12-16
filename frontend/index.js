@@ -16,7 +16,12 @@ var host = null;
 var page = 0;
 var sort = "captured_at";
 var order = "desc";
-var total = 0;\nvar packetCursor = null;\nvar packetCursorStack = [];\nvar packetDirection = "next";\nvar packetHasMore = false;\nvar currentPacketPage = [];
+var total = 0;
+var packetCursor = null;
+var packetCursorStack = [];
+var packetDirection = "next";
+var packetHasMore = false;
+var currentPacketPage = [];
 
 var refreshTimer = null;
 var isLoadingInterfaces = false;
