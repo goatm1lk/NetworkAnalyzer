@@ -299,12 +299,11 @@ def get_hosts(iface):
 
 
 def get_packets(iface, ip, params):
-    """Return recent packets for a host using the source/destination indexes.
+    """Return a bounded packet page.
 
-    Source and destination predicates are separate UNION branches so MySQL can
-    use idx_packets_iface_src_time and idx_packets_iface_dst_time independently.
-    DNS is resolved with an indexed, per-remote-IP lookup rather than grouping
-    the entire dns_records table for every API request.
+    The default captured_at ordering uses keyset pagination on (captured_at, id)
+    so deep navigation does not scan/discard OFFSET rows or count the full match
+    set. Non-time sorts retain offset pagination for compatibility.
     """
     sort_columns = {
         "captured_at": "p.captured_at",
@@ -316,125 +315,120 @@ def get_packets(iface, ip, params):
         "dst_port": "p.dst_port",
         "src": "p.src",
     }
-
     sort_key = params.get("sort", ["captured_at"])[0]
-    order = (
-        "ASC"
-        if params.get("order", ["desc"])[0].lower() == "asc"
-        else "DESC"
-    )
+    order = "ASC" if params.get("order", ["desc"])[0].lower() == "asc" else "DESC"
     sort_sql = sort_columns.get(sort_key, "p.captured_at")
 
     try:
         limit = min(max(int(params.get("limit", ["100"])[0]), 1), 500)
         offset = max(int(params.get("offset", ["0"])[0]), 0)
+        cursor_id = int(params.get("cursor_id", ["0"])[0])
+        cursor_time = params.get("cursor_time", [""])[0]
     except (ValueError, TypeError):
-        limit, offset = 100, 0
+        limit, offset, cursor_id, cursor_time = 100, 0, 0, ""
 
-    rows = query(f"""
+    # Keyset mode applies to the primary chronological sort. It intentionally
+    # avoids a COUNT(*) over the full 24-hour host match set.
+    cursor_mode = sort_key == "captured_at"
+    direction = params.get("direction", ["next"])[0].lower()
+    if direction not in ("next", "prev"):
+        direction = "next"
+    query_order = order
+    cursor_clause = ""
+    cursor_params = []
+    if cursor_mode:
+        # For descending order, next means older and prev means newer.
+        forward = (order == "DESC" and direction == "next") or (order == "ASC" and direction == "prev")
+        comparator = "<" if forward else ">"
+        cursor_clause = f" AND (p.captured_at {comparator} %s OR (p.captured_at = %s AND p.id {comparator} %s))"
+        cursor_params = [cursor_time, cursor_time, cursor_id]
+        if direction == "prev":
+            query_order = "ASC" if order == "DESC" else "DESC"
+
+    base_sql = """
         SELECT
-            p.id,
-            p.captured_at,
-            p.iface,
-            p.proto,
-            p.transport,
-            p.src,
-            p.dst,
-            p.src_port,
-            p.dst_port,
-            p.length,
-            p.owner,
-            p.vlan_id,
-            p.payload_hex,
-            CASE
-                WHEN p.src = %s THEN p.dst
-                ELSE p.src
-            END AS remote_ip,
+            p.id, p.captured_at, p.iface, p.proto, p.transport,
+            p.src, p.dst, p.src_port, p.dst_port, p.length,
+            p.owner, p.vlan_id, p.payload_hex,
+            CASE WHEN p.src = %s THEN p.dst ELSE p.src END AS remote_ip,
             COALESCE(
-                (
-                    SELECT dns.domain
-                    FROM dns_records AS dns
-                    WHERE dns.ip_address = CASE
-                        WHEN p.src = %s THEN p.dst
-                        ELSE p.src
-                    END
-                    ORDER BY dns.last_seen DESC
-                    LIMIT 1
-                ),
-                CASE
-                    WHEN p.src = %s THEN p.dst
-                    ELSE p.src
-                END
+                (SELECT dns.domain FROM dns_records AS dns
+                 WHERE dns.ip_address = CASE WHEN p.src = %s THEN p.dst ELSE p.src END
+                 ORDER BY dns.last_seen DESC LIMIT 1),
+                CASE WHEN p.src = %s THEN p.dst ELSE p.src END
             ) AS dns_name,
-            enrichment.asn,
-            enrichment.organization,
-            enrichment.country_code,
-            enrichment.country,
-            enrichment.region,
-            enrichment.city,
-            enrichment.reverse_dns,
-            enrichment.status AS enrichment_status
+            enrichment.asn, enrichment.organization, enrichment.country_code,
+            enrichment.country, enrichment.region, enrichment.city,
+            enrichment.reverse_dns, enrichment.status AS enrichment_status
         FROM (
-            SELECT
-                id, captured_at, iface, proto, transport,
-                src, dst, src_port, dst_port, length,
-                owner, vlan_id, payload_hex
+            SELECT id, captured_at, iface, proto, transport, src, dst,
+                   src_port, dst_port, length, owner, vlan_id, payload_hex
             FROM packets
-            WHERE iface = %s
-              AND src = %s
+            WHERE iface = %s AND src = %s
               AND captured_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
-
             UNION
-
-            SELECT
-                id, captured_at, iface, proto, transport,
-                src, dst, src_port, dst_port, length,
-                owner, vlan_id, payload_hex
+            SELECT id, captured_at, iface, proto, transport, src, dst,
+                   src_port, dst_port, length, owner, vlan_id, payload_hex
             FROM packets
-            WHERE iface = %s
-              AND dst = %s
+            WHERE iface = %s AND dst = %s
               AND captured_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
         ) AS p
         LEFT JOIN ip_enrichment AS enrichment
-            ON enrichment.ip_address = CASE
-                WHEN p.src = %s THEN p.dst
-                ELSE p.src
-            END
+          ON enrichment.ip_address = CASE WHEN p.src = %s THEN p.dst ELSE p.src END
+        WHERE 1=1
+    """
+    params_sql = [ip, ip, ip, iface, ip, iface, ip, ip]
+
+    if cursor_mode:
+        # First page needs no cursor; subsequent pages seek from a stable
+        # (captured_at, id) boundary rather than scanning OFFSET rows.
+        if cursor_time and cursor_id > 0:
+            comparator = "<" if query_order == "DESC" else ">"
+            cursor_sql = f"""
+                SELECT * FROM ({base_sql}) AS p
+                WHERE (p.captured_at {comparator} %s
+                   OR (p.captured_at = %s AND p.id {comparator} %s))
+                ORDER BY p.captured_at {query_order}, p.id {query_order}
+                LIMIT %s
+            """
+            rows = query(cursor_sql, params_sql + [cursor_time, cursor_time, cursor_id, limit + 1])
+        else:
+            rows = query(
+                f"{base_sql} ORDER BY p.captured_at {order}, p.id {order} LIMIT %s",
+                params_sql + [limit + 1],
+            )
+        has_more = len(rows) > limit
+        rows = rows[:limit]
+        if direction == "prev":
+            rows.reverse()
+        return {
+            "items": rows,
+            "limit": limit,
+            "has_more": has_more,
+            "cursor_mode": True,
+            "direction": direction,
+        }
+
+    rows = query(f"""
+        {base_sql}
         ORDER BY {sort_sql} {order}, p.id DESC
         LIMIT %s OFFSET %s
-    """, (
-        ip, ip, ip,
-        iface, ip,
-        iface, ip,
-        ip,
-        limit, offset,
-    ))
+    """, params_sql + [limit, offset])
 
     total = query("""
         SELECT COUNT(*) AS total
         FROM (
-            SELECT id
-            FROM packets
-            WHERE iface = %s
-              AND src = %s
+            SELECT id FROM packets
+            WHERE iface = %s AND src = %s
               AND captured_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
-
             UNION
-
-            SELECT id
-            FROM packets
-            WHERE iface = %s
-              AND dst = %s
+            SELECT id FROM packets
+            WHERE iface = %s AND dst = %s
               AND captured_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
         ) AS matching_packets
     """, (iface, ip, iface, ip))[0]["total"]
 
-    return {
-        "items": rows,
-        "total": total,
-        "limit": limit,
-        "offset": offset
-    }
+    return {"items": rows, "total": total, "limit": limit, "offset": offset, "has_more": offset + len(rows) < total, "cursor_mode": False}
 
 
 class DashboardHandler(BaseHTTPRequestHandler):
