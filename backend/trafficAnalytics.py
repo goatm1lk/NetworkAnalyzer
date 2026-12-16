@@ -35,7 +35,7 @@ def process_batch(conn, rows, last_packet_id):
     aggregates = defaultdict(lambda: {"packets": 0, "bytes": 0})
 
     for row in rows:
-        packet_id, captured_at, iface, proto, transport, length, vlan_id = row
+        packet_id, captured_at, iface, proto, transport, length, vlan_id, src, dst = row
 
         window_start = captured_at.replace(microsecond=0)
 
@@ -46,6 +46,36 @@ def process_batch(conn, rows, last_packet_id):
 
         aggregates[key]["packets"] += 1
         aggregates[key]["bytes"] += length
+
+    host_aggregates = defaultdict(
+        lambda: {"packets": 0, "bytes": 0, "last_seen": None}
+    )
+    for row in rows:
+        _, captured_at, iface, _, _, length, _, src, dst = row
+        bucket = captured_at.replace(second=0, microsecond=0)
+        for ip in (src, dst):
+            if not ip or not ip.startswith("192.168."):
+                continue
+            key = (bucket, iface, ip)
+            totals = host_aggregates[key]
+            totals["packets"] += 1
+            totals["bytes"] += int(length or 0)
+            if totals["last_seen"] is None or captured_at > totals["last_seen"]:
+                totals["last_seen"] = captured_at
+
+    host_insert_sql = """
+        INSERT INTO host_traffic_stats
+            (window_start, iface, ip_address, packet_count, bytes_total, last_seen)
+        VALUES (%s, %s, %s, %s, %s, %s)
+        ON DUPLICATE KEY UPDATE
+            packet_count = packet_count + VALUES(packet_count),
+            bytes_total = bytes_total + VALUES(bytes_total),
+            last_seen = GREATEST(last_seen, VALUES(last_seen))
+    """
+    host_values = [
+        (bucket, iface, ip, totals["packets"], totals["bytes"], totals["last_seen"])
+        for (bucket, iface, ip), totals in host_aggregates.items()
+    ]
 
     insert_sql = """
         INSERT INTO traffic_stats
@@ -78,6 +108,8 @@ def process_batch(conn, rows, last_packet_id):
     with conn.cursor() as cursor:
         if values:
             cursor.executemany(insert_sql, values)
+        if host_values:
+            cursor.executemany(host_insert_sql, host_values)
 
         cursor.execute(
             """
@@ -127,7 +159,7 @@ def run_analytics(stop_event):
                     cursor.execute(
                         """
                         SELECT id, captured_at, iface, proto,
-                        transport, length, vlan_id
+                        transport, length, vlan_id, src, dst
                         FROM packets
                         WHERE id > %s
                         ORDER BY id ASC

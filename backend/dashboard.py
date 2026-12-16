@@ -32,6 +32,11 @@ INDEX_FILE = Path(__file__).resolve().parent.parent / "frontend" / "index.html"
 _previous = {}
 _last_sample = None
 
+# Per-interface host response cache, process-local and short-lived.
+HOST_CACHE_TTL_SECONDS = max(1, int(os.getenv("HOST_CACHE_TTL_SECONDS", "30")))
+_host_cache = {}
+_host_cache_lock = __import__("threading").Lock()
+
 
 def db_connection():
     return pymysql.connect(**DB_CONFIG)
@@ -51,6 +56,22 @@ def ensure_schema():
                 except pymysql.err.OperationalError as exc:
                     if exc.args[0] != duplicate_code:
                         raise
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS host_traffic_stats (
+                    window_start DATETIME NOT NULL,
+                    iface VARCHAR(64) NOT NULL,
+                    ip_address VARCHAR(45) NOT NULL,
+                    packet_count BIGINT UNSIGNED NOT NULL DEFAULT 0,
+                    bytes_total BIGINT UNSIGNED NOT NULL DEFAULT 0,
+                    last_seen DATETIME(6) NOT NULL,
+                    PRIMARY KEY (window_start, iface, ip_address),
+                    KEY idx_host_traffic_iface_ip_time (iface, ip_address, window_start),
+                    KEY idx_host_traffic_window (window_start)
+                ) ENGINE=InnoDB
+                """
+            )
+
             cur.execute(
                 """
                 CREATE TABLE IF NOT EXISTS ip_enrichment (
@@ -239,50 +260,42 @@ def get_bandwidth(iface):
 
 
 def get_hosts(iface):
+    """Return 24-hour host totals from minute rollups, with a short cache."""
+    now = time.monotonic()
+    with _host_cache_lock:
+        cached = _host_cache.get(iface)
+        if cached and now - cached["created_at"] < HOST_CACHE_TTL_SECONDS:
+            return cached["hosts"]
+
     sql = """
         SELECT
-            traffic.ip,
+            traffic.ip_address AS ip,
             SUM(traffic.packet_count) AS packet_count,
             SUM(traffic.bytes_total) AS bytes_total,
             MAX(traffic.last_seen) AS last_seen,
-            COALESCE(MAX(dns.domain), traffic.ip) AS hostname
-        FROM (
-            SELECT
-                src AS ip,
-                COUNT(*) AS packet_count,
-                SUM(length) AS bytes_total,
-                MAX(captured_at) AS last_seen
-            FROM packets
-            WHERE iface = %s
-              AND src LIKE '192.168.%%'
-              AND captured_at >= NOW() - INTERVAL 24 HOUR
-            GROUP BY src
-
-            UNION ALL
-
-            SELECT
-                dst AS ip,
-                COUNT(*) AS packet_count,
-                SUM(length) AS bytes_total,
-                MAX(captured_at) AS last_seen
-            FROM packets
-            WHERE iface = %s
-              AND dst LIKE '192.168.%%'
-              AND captured_at >= NOW() - INTERVAL 24 HOUR
-            GROUP BY dst
-        ) AS traffic
-
-        LEFT JOIN dns_records AS dns
-            ON dns.ip_address = traffic.ip
-
-        GROUP BY traffic.ip
-
+            COALESCE(
+                (
+                    SELECT dns.domain
+                    FROM dns_records AS dns
+                    WHERE dns.ip_address = traffic.ip_address
+                    ORDER BY dns.last_seen DESC
+                    LIMIT 1
+                ),
+                traffic.ip_address
+            ) AS hostname
+        FROM host_traffic_stats AS traffic
+        WHERE traffic.iface = %s
+          AND traffic.window_start >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
+        GROUP BY traffic.ip_address
         ORDER BY SUM(traffic.bytes_total) DESC
-
         LIMIT 500
     """
+    hosts = query(sql, (iface,))
 
-    return query(sql, (iface, iface))
+    # Successful results only; failures are not cached.
+    with _host_cache_lock:
+        _host_cache[iface] = {"created_at": time.monotonic(), "hosts": hosts}
+    return hosts
 
 
 def get_packets(iface, ip, params):
