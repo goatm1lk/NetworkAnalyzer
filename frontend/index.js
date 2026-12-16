@@ -433,7 +433,7 @@ function loadPackets() {
             clearError();
             var packets = data.items || [];
             total = Number(data.total) || 0;
-            packetHasMore = Boolean(data.has_more) || packetDirection === "prev";
+            packetHasMore = Boolean(data.has_more) || requestDirection === "prev";
 
             $("packets").innerHTML = packets.map(function (packet) {
                 var payload = packet.payload_hex || "";
