@@ -623,7 +623,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 if not iface or not ip:
                     self.send_json({"error": "iface and ip are required"}, 400)
                 else:
-                    self.send_json(get_host_destinations(iface, ip))
+                    page = params.get("page", ["1"])[0]\n                    self.send_json(get_host_destinations(iface, ip, page))
 
             elif parsed.path == "/api/packets":
                 iface = params.get("iface", [""])[0]
