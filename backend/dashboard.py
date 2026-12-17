@@ -34,7 +34,7 @@ _last_sample = None
 
 # Per-interface host response cache, process-local and short-lived.
 HOST_CACHE_TTL_SECONDS = max(1, int(os.getenv("HOST_CACHE_TTL_SECONDS", "30")))
-_host_cache = {}
+_host_cache = {}\n_destination_cache = {}
 _host_cache_lock = __import__("threading").Lock()
 
 
@@ -467,31 +467,27 @@ def get_packets(iface, ip, params):
 
 
 
-def get_host_destinations(iface, ip):
-    """Return packet counts grouped by the latest known domain or remote IP.
+def get_host_destinations(iface, ip, page=1):
+    """Aggregate destination counts once, resolve DNS in batches, and return a 10-row page."""
+    page_size = 10
+    try:
+        page = min(max(int(page), 1), 1000000)
+    except (ValueError, TypeError):
+        page = 1
 
-    The packet scan is limited to the selected interface/host and the last
-    24 hours. Source and destination branches use the existing composite
-    indexes; self-addressed host packets are excluded to avoid double counts.
-    """
-    rows = query("""
-        SELECT
-            COALESCE(
-                (
-                    SELECT dns.domain
-                    FROM dns_records AS dns
-                    WHERE dns.ip_address = traffic.remote_ip
-                    ORDER BY dns.last_seen DESC
-                    LIMIT 1
-                ),
-                traffic.remote_ip
-            ) AS destination,
-            SUM(traffic.packet_count) AS packet_count,
-            MAX(traffic.last_seen) AS last_seen,
-            COUNT(DISTINCT traffic.remote_ip) AS ip_count
-        FROM (
-            SELECT remote_ip, COUNT(*) AS packet_count,
-                   MAX(captured_at) AS last_seen
+    cache_key = (iface, ip)
+    now = time.monotonic()
+    with _host_cache_lock:
+        cached = _destination_cache.get(cache_key)
+        if cached and now - cached["created_at"] < HOST_CACHE_TTL_SECONDS:
+            aggregate = cached["aggregate"]
+        else:
+            aggregate = None
+
+    if aggregate is None:
+        # One indexed scan across the selected host's traffic, grouped by remote IP.
+        remote_rows = query("""
+            SELECT remote_ip, COUNT(*) AS packet_count, MAX(captured_at) AS last_seen
             FROM (
                 SELECT dst AS remote_ip, captured_at
                 FROM packets
@@ -504,46 +500,71 @@ def get_host_destinations(iface, ip):
                   AND captured_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
             ) AS host_traffic
             GROUP BY remote_ip
-        ) AS traffic
-        GROUP BY destination
-        ORDER BY SUM(traffic.packet_count) DESC
-        LIMIT 500
-    """, (iface, ip, ip, iface, ip, ip))
-    for row in rows:
-        row["packet_count"] = int(row["packet_count"] or 0)
-        row["ip_count"] = int(row["ip_count"] or 0)
-    summary = query("""
-        SELECT COALESCE(SUM(packet_count), 0) AS total_packets,
-               COUNT(*) AS unique_destinations
-        FROM (
-            SELECT COALESCE(
-                (SELECT dns.domain FROM dns_records AS dns
-                 WHERE dns.ip_address = traffic.remote_ip
-                 ORDER BY dns.last_seen DESC LIMIT 1),
-                traffic.remote_ip
-            ) AS destination,
-            COUNT(*) AS packet_count
-            FROM (
-                SELECT dst AS remote_ip
-                FROM packets
-                WHERE iface = %s AND src = %s AND dst <> %s
-                  AND captured_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
-                UNION ALL
-                SELECT src AS remote_ip
-                FROM packets
-                WHERE iface = %s AND dst = %s AND src <> %s
-                  AND captured_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
-            ) AS traffic
-            GROUP BY destination
-        ) AS destination_totals
-    """, (iface, ip, ip, iface, ip, ip))[0]
+        """, (iface, ip, ip, iface, ip, ip))
+
+        # Resolve names in batches, avoiding one DNS query per remote IP.
+        dns_by_ip = {}
+        remote_ips = [row["remote_ip"] for row in remote_rows if row.get("remote_ip")]
+        for offset in range(0, len(remote_ips), 500):
+            batch = remote_ips[offset:offset + 500]
+            placeholders = ",".join(["%s"] * len(batch))
+            dns_rows = query(
+                "SELECT ip_address, domain FROM dns_records "
+                "WHERE ip_address IN (" + placeholders + ") "
+                "ORDER BY ip_address, last_seen DESC",
+                tuple(batch),
+            )
+            for dns_row in dns_rows:
+                dns_by_ip.setdefault(dns_row["ip_address"], dns_row["domain"])
+
+        grouped = {}
+        total_packets = 0
+        for row in remote_rows:
+            remote_ip = row["remote_ip"]
+            destination = dns_by_ip.get(remote_ip) or remote_ip
+            packet_count = int(row["packet_count"] or 0)
+            total_packets += packet_count
+            group = grouped.setdefault(destination, {
+                "destination": destination,
+                "packet_count": 0,
+                "last_seen": row["last_seen"],
+                "ip_count": 0,
+            })
+            group["packet_count"] += packet_count
+            group["ip_count"] += 1
+            if row["last_seen"] and (
+                not group["last_seen"] or row["last_seen"] > group["last_seen"]
+            ):
+                group["last_seen"] = row["last_seen"]
+
+        all_items = sorted(
+            grouped.values(),
+            key=lambda item: (-item["packet_count"], item["destination"]),
+        )
+        aggregate = {
+            "items": all_items,
+            "total_packets": total_packets,
+            "unique_destinations": len(all_items),
+        }
+        with _host_cache_lock:
+            _destination_cache[cache_key] = {
+                "created_at": time.monotonic(),
+                "aggregate": aggregate,
+            }
+
+    total_items = aggregate["unique_destinations"]
+    total_pages = (total_items + page_size - 1) // page_size
+    start_index = (page - 1) * page_size
     return {
-        "items": rows,
-        "total_packets": int(summary["total_packets"] or 0),
-        "unique_destinations": int(summary["unique_destinations"] or 0),
+        "items": aggregate["items"][start_index:start_index + page_size],
+        "total_packets": aggregate["total_packets"],
+        "unique_destinations": total_items,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": total_pages,
+        "has_more": page < total_pages,
         "window": "24h",
     }
-
 
 class DashboardHandler(BaseHTTPRequestHandler):
     server_version = "NetworkAnalyzerDashboard/1.0"
