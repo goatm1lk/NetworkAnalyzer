@@ -22,6 +22,7 @@ var packetCursorStack = [];
 var packetDirection = "next";
 var packetHasMore = false;
 var currentPacketPage = [];
+var packetPageIndex = 0;
 
 var refreshTimer = null;
 var isLoadingInterfaces = false;
@@ -336,6 +337,10 @@ function selectIface(name) {
     iface = name;
     host = null;
     page = 0;
+    packetCursor = null;
+    packetDirection = "next";
+    packetPageIndex = 0;
+    currentPacketPage = [];
 
     $("detail").classList.remove("hidden");
     $("hostpanel").classList.remove("hidden");
@@ -397,6 +402,10 @@ function selectHost(ip) {
     page = 0;
     sort = "captured_at";
     order = "desc";
+    packetCursor = null;
+    packetDirection = "next";
+    packetPageIndex = 0;
+    currentPacketPage = [];
 
     $("hostpanel").classList.add("hidden");
     $("packetpanel").classList.remove("hidden");
@@ -415,6 +424,9 @@ function loadPackets() {
     if (!iface || !host) return;
 
     var cursorMode = sort === "captured_at";
+    // Capture request state locally; handlers may change globals before fetch resolves.
+    var requestCursor = packetCursor;
+    var requestDirection = packetDirection;
     var query = new URLSearchParams({
         iface: iface,
         ip: host,
@@ -424,10 +436,10 @@ function loadPackets() {
     });
 
     if (cursorMode) {
-        if (packetCursor) {
-            query.set("cursor_time", packetCursor.captured_at);
-            query.set("cursor_id", String(packetCursor.id));
-            query.set("direction", packetDirection);
+        if (requestCursor) {
+            query.set("cursor_time", requestCursor.captured_at);
+            query.set("cursor_id", String(requestCursor.id));
+            query.set("direction", requestDirection);
         }
     } else {
         query.set("offset", String(page * 100));
@@ -437,8 +449,21 @@ function loadPackets() {
         .then(function (data) {
             clearError();
             var packets = data.items || [];
+            currentPacketPage = packets;
             total = Number(data.total) || 0;
-            packetHasMore = Boolean(data.has_more) || requestDirection === "prev";
+
+            if (cursorMode) {
+                if (requestDirection === "prev") {
+                    packetPageIndex = Math.max(0, packetPageIndex - 1);
+                } else if (requestCursor) {
+                    packetPageIndex += 1;
+                }
+                packetHasMore = requestDirection === "prev"
+                    ? true
+                    : Boolean(data.has_more);
+            } else {
+                packetHasMore = Boolean(data.has_more);
+            }
 
             $("packets").innerHTML = packets.map(function (packet) {
                 var payload = packet.payload_hex || "";
@@ -462,9 +487,10 @@ function loadPackets() {
             }).join("") || '<tr><td colspan="8" class="empty">No packets found</td></tr>';
 
             if (cursorMode) {
-                $("pageinfo").textContent = "Showing " + packets.length.toLocaleString() + " packets" +
+                $("pageinfo").textContent = "Page " + (packetPageIndex + 1) +
+                    " · " + packets.length.toLocaleString() + " packets" +
                     (packetHasMore ? " · more available" : " · end of results");
-                $("prev").disabled = packetCursorStack.length === 0;
+                $("prev").disabled = packetPageIndex === 0 || packets.length === 0;
                 $("next").disabled = !packetHasMore || packets.length === 0;
             } else {
                 var pages = Math.max(1, Math.ceil(total / 100));
@@ -475,7 +501,6 @@ function loadPackets() {
         })
         .catch(err);
 }
-
 // =========================================
 // Navigation
 // =========================================
@@ -517,6 +542,9 @@ document.querySelectorAll(".sort").forEach(function (button) {
         }
 
         page = 0;
+        packetCursor = null;
+        packetDirection = "next";
+        packetPageIndex = 0;
         loadPackets();
     };
 });
@@ -527,16 +555,13 @@ document.querySelectorAll(".sort").forEach(function (button) {
 
 $("prev").onclick = function () {
     if (sort === "captured_at") {
-        if (!packetCursorStack.length || !currentPacketPage.length) return;
-        packetCursorStack.pop();
+        if (packetPageIndex <= 0 || !currentPacketPage.length) return;
         packetCursor = {
             captured_at: currentPacketPage[0].captured_at,
             id: currentPacketPage[0].id
         };
         packetDirection = "prev";
         loadPackets();
-        packetCursor = null;
-        packetDirection = "next";
         return;
     }
     page = Math.max(0, page - 1);
@@ -545,14 +570,8 @@ $("prev").onclick = function () {
 
 $("next").onclick = function () {
     if (sort === "captured_at") {
-        if (!packetHasMore) return;
-        var lastRow = $("packets").lastElementChild;
-        if (!lastRow) return;
-        // Cursor state is derived from the last packet returned; data attributes
-        // are set by the renderer below.
+        if (!packetHasMore || !currentPacketPage.length) return;
         var lastPacket = currentPacketPage[currentPacketPage.length - 1];
-        if (!lastPacket) return;
-        packetCursorStack.push(true);
         packetCursor = { captured_at: lastPacket.captured_at, id: lastPacket.id };
         packetDirection = "next";
         loadPackets();
