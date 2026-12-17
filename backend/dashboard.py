@@ -378,12 +378,60 @@ def get_packets(iface, ip, params):
     sql_params = [ip, ip, ip, iface, ip] + cursor_values + [iface, ip] + cursor_values + [ip]
 
     if cursor_mode:
-        # Request one extra record to know if another page exists; do not COUNT
-        # the full packet set. Reverse prev-page results back to display order.
-        rows = query(
-            f"{select_sql} ORDER BY p.captured_at {query_order}, p.id {query_order} LIMIT %s",
-            sql_params + [limit + 1],
+        # Bounded top-K from each indexed branch; UNION ALL is safe after
+        # excluding packets where src and dst are both the selected host.
+        # Enrichment/DNS is applied only to the merged page-sized candidate set.
+        candidate_limit = limit + 1
+        candidate_sql = """
+            SELECT id, captured_at
+            FROM (
+                (SELECT id, captured_at
+                 FROM packets
+                 WHERE iface = %s AND src = %s
+                   AND captured_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
+        """ + cursor_filter + """
+                 ORDER BY captured_at """ + query_order + """, id """ + query_order + """
+                 LIMIT %s)
+                UNION ALL
+                (SELECT id, captured_at
+                 FROM packets
+                 WHERE iface = %s AND dst = %s
+                   AND (src IS NULL OR src <> %s)
+                   AND captured_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
+        """ + cursor_filter + """
+                 ORDER BY captured_at """ + query_order + """, id """ + query_order + """
+                 LIMIT %s)
+            ) AS branch_candidates
+            ORDER BY captured_at """ + query_order + """, id """ + query_order + """
+            LIMIT %s
+        """
+        bounded_params = (
+            [iface, ip] + cursor_values + [candidate_limit]
+            + [iface, ip, ip] + cursor_values + [candidate_limit, candidate_limit]
         )
+        page_sql = """
+            SELECT
+                p.id, p.captured_at, p.iface, p.proto, p.transport,
+                p.src, p.dst, p.src_port, p.dst_port, p.length,
+                p.owner, p.vlan_id, p.payload_hex,
+                CASE WHEN p.src = %s THEN p.dst ELSE p.src END AS remote_ip,
+                COALESCE(
+                    (SELECT dns.domain FROM dns_records AS dns
+                     WHERE dns.ip_address = CASE WHEN p.src = %s THEN p.dst ELSE p.src END
+                     ORDER BY dns.last_seen DESC LIMIT 1),
+                    CASE WHEN p.src = %s THEN p.dst ELSE p.src END
+                ) AS dns_name,
+                enrichment.asn, enrichment.organization, enrichment.country_code,
+                enrichment.country, enrichment.region, enrichment.city,
+                enrichment.reverse_dns, enrichment.status AS enrichment_status
+            FROM packets AS p
+            JOIN (
+        """ + candidate_sql + """
+            ) AS candidates ON candidates.id = p.id
+            LEFT JOIN ip_enrichment AS enrichment
+              ON enrichment.ip_address = CASE WHEN p.src = %s THEN p.dst ELSE p.src END
+            ORDER BY candidates.captured_at """ + query_order + """, candidates.id """ + query_order
+        rows = query(page_sql, [ip, ip, ip] + bounded_params + [ip])
         has_more = len(rows) > limit
         rows = rows[:limit]
         if direction == "prev":
