@@ -86,7 +86,19 @@
                 </div>
             </section>
             <section id="packetpanel" class="panel hidden">
-                <div class="panelhead">Host activity for <span id="hostip"></span></div>\n                <section class="destination-panel">\n                    <div class="destination-summary">\n                        <div><label>Packets · last 24 hours</label><b id="destinationTotalPackets">—</b></div>\n                        <div><label>Unique domains / IPs</label><b id="destinationCount">—</b></div>\n                    </div>\n                    <div class="destination-heading">Top destinations · domain name when known, otherwise remote IP</div>\n                    <div class="tablewrap"><table>\n                        <thead><tr><th>Domain / Remote IP</th><th>Packets</th><th>Last seen</th></tr></thead>\n                        <tbody id="destinations"><tr><td colspan="3" class="empty">Loading destination activity…</td></tr></tbody>\n                    </table></div>\n                    <div class="bandwidth-note">Counts include observed packets in both directions for this host, grouped by the latest DNS name known for each remote IP. Data is limited to the last 24 hours.</div>\n                </section>
+                <div class="panelhead">Host activity for <span id="hostip"></span></div>
+                <section class="destination-panel">
+                    <div class="destination-summary">
+                        <div><label>Packets · last 24 hours</label><b id="destinationTotalPackets">—</b></div>
+                        <div><label>Unique domains / IPs</label><b id="destinationCount">—</b></div>
+                    </div>
+                    <div class="destination-heading">Top destinations · domain name when known, otherwise remote IP</div>
+                    <div class="tablewrap"><table>
+                        <thead><tr><th>Domain / Remote IP</th><th>Packets</th><th>Last seen</th></tr></thead>
+                        <tbody id="destinations"><tr><td colspan="3" class="empty">Loading destination activity…</td></tr></tbody>
+                    </table></div>
+                    <div class="bandwidth-note">Counts include observed packets in both directions for this host, grouped by the latest DNS name known for each remote IP. Data is limited to the last 24 hours.</div>
+                </section>
                 <div class="tablewrap">
                     <table>
                         <thead>
