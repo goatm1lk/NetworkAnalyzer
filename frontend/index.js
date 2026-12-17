@@ -414,6 +414,7 @@ function selectHost(ip) {
     $("hostip").textContent = ip;
 
     loadPackets();
+    loadDestinations();
 }
 
 // =========================================
