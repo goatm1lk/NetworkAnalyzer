@@ -420,6 +420,30 @@ function selectHost(ip) {
 // Packet inspection
 // =========================================
 
+function loadDestinations() {
+    if (!iface || !host) return;
+    api("/api/host-destinations?iface=" + encodeURIComponent(iface) +
+        "&ip=" + encodeURIComponent(host))
+        .then(function (data) {
+            var items = data.items || [];
+            if ($("destinationTotalPackets")) {
+                $("destinationTotalPackets").textContent =
+                    Number(data.total_packets || 0).toLocaleString();
+            }
+            if ($("destinationCount")) {
+                $("destinationCount").textContent =
+                    Number(data.unique_destinations || 0).toLocaleString();
+            }
+            $("destinations").innerHTML = items.map(function (item) {
+                return '<tr><td class="ip">' + esc(item.destination || "Unknown") +
+                    '</td><td>' + Number(item.packet_count || 0).toLocaleString() +
+                    '</td><td>' + esc(formatPacketTime(item.last_seen)) +
+                    '</td></tr>';
+            }).join("") || '<tr><td colspan="3" class="empty">No destination activity in the last 24 hours</td></tr>';
+        })
+        .catch(err);
+}
+
 function loadPackets() {
     if (!iface || !host) return;
 
