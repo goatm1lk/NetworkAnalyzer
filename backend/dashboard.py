@@ -34,7 +34,8 @@ _last_sample = None
 
 # Per-interface host response cache, process-local and short-lived.
 HOST_CACHE_TTL_SECONDS = max(1, int(os.getenv("HOST_CACHE_TTL_SECONDS", "30")))
-_host_cache = {}\n_destination_cache = {}
+_host_cache = {}
+_destination_cache = {}
 _host_cache_lock = __import__("threading").Lock()
 
 
@@ -623,7 +624,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 if not iface or not ip:
                     self.send_json({"error": "iface and ip are required"}, 400)
                 else:
-                    page = params.get("page", ["1"])[0]\n                    self.send_json(get_host_destinations(iface, ip, page))
+                    page = params.get("page", ["1"])[0]
+                    self.send_json(get_host_destinations(iface, ip, page))
 
             elif parsed.path == "/api/packets":
                 iface = params.get("iface", [""])[0]
