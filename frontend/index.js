@@ -23,6 +23,7 @@ var packetDirection = "next";
 var packetHasMore = false;
 var currentPacketPage = [];
 var packetPageIndex = 0;
+var destinationPage = 1;
 
 var refreshTimer = null;
 var isLoadingInterfaces = false;
@@ -399,6 +400,7 @@ function loadHosts() {
 
 function selectHost(ip) {
     host = ip;
+    destinationPage = 1;
     page = 0;
     sort = "captured_at";
     order = "desc";
@@ -424,9 +426,10 @@ function selectHost(ip) {
 function loadDestinations() {
     if (!iface || !host) return;
     api("/api/host-destinations?iface=" + encodeURIComponent(iface) +
-        "&ip=" + encodeURIComponent(host))
+        "&ip=" + encodeURIComponent(host) + "&page=" + destinationPage)
         .then(function (data) {
             var items = data.items || [];
+            var pages = Number(data.total_pages || 0);
             if ($("destinationTotalPackets")) {
                 $("destinationTotalPackets").textContent =
                     Number(data.total_packets || 0).toLocaleString();
@@ -441,9 +444,28 @@ function loadDestinations() {
                     '</td><td>' + esc(formatPacketTime(item.last_seen)) +
                     '</td></tr>';
             }).join("") || '<tr><td colspan="3" class="empty">No destination activity in the last 24 hours</td></tr>';
+
+            if ($("destinationPageInfo")) {
+                $("destinationPageInfo").textContent = pages
+                    ? "Page " + destinationPage + " of " + pages + " · 10 per page"
+                    : "No results";
+            }
+            if ($("destinationPrev")) $("destinationPrev").disabled = destinationPage <= 1;
+            if ($("destinationNext")) $("destinationNext").disabled = !data.has_more;
         })
         .catch(err);
 }
+
+$("destinationPrev").onclick = function () {
+    if (destinationPage <= 1) return;
+    destinationPage--;
+    loadDestinations();
+};
+
+$("destinationNext").onclick = function () {
+    destinationPage++;
+    loadDestinations();
+};
 
 function loadPackets() {
     if (!iface || !host) return;
