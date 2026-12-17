@@ -466,6 +466,85 @@ def get_packets(iface, ip, params):
     }
 
 
+
+def get_host_destinations(iface, ip):
+    """Return packet counts grouped by the latest known domain or remote IP.
+
+    The packet scan is limited to the selected interface/host and the last
+    24 hours. Source and destination branches use the existing composite
+    indexes; self-addressed host packets are excluded to avoid double counts.
+    """
+    rows = query("""
+        SELECT
+            COALESCE(
+                (
+                    SELECT dns.domain
+                    FROM dns_records AS dns
+                    WHERE dns.ip_address = traffic.remote_ip
+                    ORDER BY dns.last_seen DESC
+                    LIMIT 1
+                ),
+                traffic.remote_ip
+            ) AS destination,
+            SUM(traffic.packet_count) AS packet_count,
+            MAX(traffic.last_seen) AS last_seen,
+            COUNT(DISTINCT traffic.remote_ip) AS ip_count
+        FROM (
+            SELECT remote_ip, COUNT(*) AS packet_count,
+                   MAX(captured_at) AS last_seen
+            FROM (
+                SELECT dst AS remote_ip, captured_at
+                FROM packets
+                WHERE iface = %s AND src = %s AND dst <> %s
+                  AND captured_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
+                UNION ALL
+                SELECT src AS remote_ip, captured_at
+                FROM packets
+                WHERE iface = %s AND dst = %s AND src <> %s
+                  AND captured_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
+            ) AS host_traffic
+            GROUP BY remote_ip
+        ) AS traffic
+        GROUP BY destination
+        ORDER BY SUM(traffic.packet_count) DESC
+        LIMIT 500
+    """, (iface, ip, ip, iface, ip, ip))
+    for row in rows:
+        row["packet_count"] = int(row["packet_count"] or 0)
+        row["ip_count"] = int(row["ip_count"] or 0)
+    summary = query("""
+        SELECT COALESCE(SUM(packet_count), 0) AS total_packets,
+               COUNT(*) AS unique_destinations
+        FROM (
+            SELECT COALESCE(
+                (SELECT dns.domain FROM dns_records AS dns
+                 WHERE dns.ip_address = traffic.remote_ip
+                 ORDER BY dns.last_seen DESC LIMIT 1),
+                traffic.remote_ip
+            ) AS destination,
+            COUNT(*) AS packet_count
+            FROM (
+                SELECT dst AS remote_ip
+                FROM packets
+                WHERE iface = %s AND src = %s AND dst <> %s
+                  AND captured_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
+                UNION ALL
+                SELECT src AS remote_ip
+                FROM packets
+                WHERE iface = %s AND dst = %s AND src <> %s
+                  AND captured_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
+            ) AS traffic
+            GROUP BY destination
+        ) AS destination_totals
+    """, (iface, ip, ip, iface, ip, ip))[0]
+    return {
+        "items": rows,
+        "total_packets": int(summary["total_packets"] or 0),
+        "unique_destinations": int(summary["unique_destinations"] or 0),
+        "window": "24h",
+    }
+
+
 class DashboardHandler(BaseHTTPRequestHandler):
     server_version = "NetworkAnalyzerDashboard/1.0"
     def end_headers(self):
@@ -517,7 +596,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 else:
                     self.send_json({"hosts": get_hosts(iface)})
 
-            elif parsed.path == "/api/packets":
+            elif parsed.path == "/api/host-destinations":\n                iface = params.get("iface", [""])[0]\n                ip = params.get("ip", [""])[0]\n                if not iface or not ip:\n                    self.send_json({"error": "iface and ip are required"}, 400)\n                else:\n                    self.send_json(get_host_destinations(iface, ip))\n\n            elif parsed.path == "/api/packets":
                 iface = params.get("iface", [""])[0]
                 ip = params.get("ip", [""])[0]
 
