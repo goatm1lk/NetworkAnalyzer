@@ -596,7 +596,15 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 else:
                     self.send_json({"hosts": get_hosts(iface)})
 
-            elif parsed.path == "/api/host-destinations":\n                iface = params.get("iface", [""])[0]\n                ip = params.get("ip", [""])[0]\n                if not iface or not ip:\n                    self.send_json({"error": "iface and ip are required"}, 400)\n                else:\n                    self.send_json(get_host_destinations(iface, ip))\n\n            elif parsed.path == "/api/packets":
+            elif parsed.path == "/api/host-destinations":
+                iface = params.get("iface", [""])[0]
+                ip = params.get("ip", [""])[0]
+                if not iface or not ip:
+                    self.send_json({"error": "iface and ip are required"}, 400)
+                else:
+                    self.send_json(get_host_destinations(iface, ip))
+
+            elif parsed.path == "/api/packets":
                 iface = params.get("iface", [""])[0]
                 ip = params.get("ip", [""])[0]
 
