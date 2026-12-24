@@ -63,6 +63,41 @@ def process_batch(conn, rows, last_packet_id):
             if totals["last_seen"] is None or captured_at > totals["last_seen"]:
                 totals["last_seen"] = captured_at
 
+    # Aggregate per internal host -> remote IP in one-minute buckets. Each
+    # captured packet contributes once to each internal endpoint's view.
+    destination_aggregates = defaultdict(
+        lambda: {"packets": 0, "last_seen": None}
+    )
+    for row in rows:
+        _, captured_at, iface, _, _, _, _, src, dst = row
+        bucket = captured_at.replace(second=0, microsecond=0)
+        if src and dst and src != dst:
+            if src.startswith("192.168."):
+                key = (bucket, iface, src, dst)
+                totals = destination_aggregates[key]
+                totals["packets"] += 1
+                if totals["last_seen"] is None or captured_at > totals["last_seen"]:
+                    totals["last_seen"] = captured_at
+            if dst.startswith("192.168."):
+                key = (bucket, iface, dst, src)
+                totals = destination_aggregates[key]
+                totals["packets"] += 1
+                if totals["last_seen"] is None or captured_at > totals["last_seen"]:
+                    totals["last_seen"] = captured_at
+
+    destination_insert_sql = """
+        INSERT INTO host_destination_stats
+            (window_start, iface, host_ip, remote_ip, packet_count, last_seen)
+        VALUES (%s, %s, %s, %s, %s, %s)
+        ON DUPLICATE KEY UPDATE
+            packet_count = packet_count + VALUES(packet_count),
+            last_seen = GREATEST(last_seen, VALUES(last_seen))
+    """
+    destination_values = [
+        (bucket, iface, host_ip, remote_ip, totals["packets"], totals["last_seen"])
+        for (bucket, iface, host_ip, remote_ip), totals in destination_aggregates.items()
+    ]
+
     host_insert_sql = """
         INSERT INTO host_traffic_stats
             (window_start, iface, ip_address, packet_count, bytes_total, last_seen)
@@ -110,6 +145,8 @@ def process_batch(conn, rows, last_packet_id):
             cursor.executemany(insert_sql, values)
         if host_values:
             cursor.executemany(host_insert_sql, host_values)
+        if destination_values:
+            cursor.executemany(destination_insert_sql, destination_values)
 
         cursor.execute(
             """

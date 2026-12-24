@@ -51,6 +51,7 @@ def ensure_schema():
             for statement, duplicate_code in (
                 ("ALTER TABLE packets ADD COLUMN payload_hex TEXT NULL", 1060),
                 ("ALTER TABLE dns_observations ADD INDEX idx_dns_observed_at (observed_at)", 1061),
+                ("ALTER TABLE dns_records ADD INDEX idx_dns_ip_last_seen (ip_address, last_seen)", 1061),
             ):
                 try:
                     cur.execute(statement)
@@ -69,6 +70,22 @@ def ensure_schema():
                     PRIMARY KEY (window_start, iface, ip_address),
                     KEY idx_host_traffic_iface_ip_time (iface, ip_address, window_start),
                     KEY idx_host_traffic_window (window_start)
+                ) ENGINE=InnoDB
+                """
+            )
+
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS host_destination_stats (
+                    window_start DATETIME NOT NULL,
+                    iface VARCHAR(64) NOT NULL,
+                    host_ip VARCHAR(45) NOT NULL,
+                    remote_ip VARCHAR(45) NOT NULL,
+                    packet_count BIGINT UNSIGNED NOT NULL DEFAULT 0,
+                    last_seen DATETIME(6) NOT NULL,
+                    PRIMARY KEY (window_start, iface, host_ip, remote_ip),
+                    KEY idx_hdst_iface_host_time (iface, host_ip, window_start),
+                    KEY idx_hdst_window (window_start)
                 ) ENGINE=InnoDB
                 """
             )
@@ -486,22 +503,18 @@ def get_host_destinations(iface, ip, page=1):
             aggregate = None
 
     if aggregate is None:
-        # One indexed scan across the selected host's traffic, grouped by remote IP.
+        # Read pre-aggregated minute buckets instead of rescanning raw packets.
+        # The analytics worker maintains this rollup transactionally with its cursor.
         remote_rows = query("""
-            SELECT remote_ip, COUNT(*) AS packet_count, MAX(captured_at) AS last_seen
-            FROM (
-                SELECT dst AS remote_ip, captured_at
-                FROM packets
-                WHERE iface = %s AND src = %s AND dst <> %s
-                  AND captured_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
-                UNION ALL
-                SELECT src AS remote_ip, captured_at
-                FROM packets
-                WHERE iface = %s AND dst = %s AND src <> %s
-                  AND captured_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
-            ) AS host_traffic
+            SELECT remote_ip,
+                   SUM(packet_count) AS packet_count,
+                   MAX(last_seen) AS last_seen
+            FROM host_destination_stats
+            WHERE iface = %s
+              AND host_ip = %s
+              AND window_start >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
             GROUP BY remote_ip
-        """, (iface, ip, ip, iface, ip, ip))
+        """, (iface, ip))
 
         # Resolve names in batches, avoiding one DNS query per remote IP.
         dns_by_ip = {}
