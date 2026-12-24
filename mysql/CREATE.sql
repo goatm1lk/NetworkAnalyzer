@@ -42,11 +42,25 @@ CREATE TABLE IF NOT EXISTS analytics_state (
     updated_at     DATETIME(6) NOT NULL
 ) ENGINE=InnoDB;
 
+-- Persisted per-minute host-to-remote-IP counts used by /api/host-destinations.
+-- The analytics worker writes this table transactionally with its packet cursor.
+CREATE TABLE IF NOT EXISTS host_destination_stats (
+    window_start DATETIME NOT NULL,
+    iface VARCHAR(64) NOT NULL,
+    host_ip VARCHAR(45) NOT NULL,
+    remote_ip VARCHAR(45) NOT NULL,
+    packet_count BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    last_seen DATETIME(6) NOT NULL,
+    PRIMARY KEY (window_start, iface, host_ip, remote_ip),
+    KEY idx_hdst_iface_host_time (iface, host_ip, window_start),
+    KEY idx_hdst_window (window_start)
+) ENGINE=InnoDB;
+
 -- Add more indexes (e.g. on src, dst) only when you actually query by them;
 -- every extra index slows down inserts.
 
 -- Retention is handled by backend/retention.py when running backend/main.py.
--- Defaults: packets and DNS history = 14 days; traffic_stats = 30 days.
+-- Defaults: packets, DNS, and rollup history = 3 days.
 -- Override with PACKET_RETENTION_DAYS, DNS_RETENTION_DAYS,
 -- STATS_RETENTION_DAYS, RETENTION_INTERVAL_SECONDS, and RETENTION_BATCH_SIZE.
 
