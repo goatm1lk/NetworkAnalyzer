@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS dns_records (
 
     UNIQUE KEY uq_dns_mapping (domain, ip_address, record_type),
     KEY idx_dns_ip (ip_address),
+    KEY idx_dns_ip_last_seen (ip_address, last_seen),
     KEY idx_dns_domain (domain),
     KEY idx_dns_last_seen (last_seen)
 ) ENGINE=InnoDB;
