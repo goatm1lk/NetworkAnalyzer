@@ -51,6 +51,7 @@ def ensure_schema():
             for statement, duplicate_code in (
                 ("ALTER TABLE packets ADD COLUMN payload_hex TEXT NULL", 1060),
                 ("ALTER TABLE dns_observations ADD INDEX idx_dns_observed_at (observed_at)", 1061),
+                ("ALTER TABLE dns_records ADD INDEX idx_dns_ip_last_seen (ip_address, last_seen)", 1061),
             ):
                 try:
                     cur.execute(statement)
