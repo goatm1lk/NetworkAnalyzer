@@ -19,9 +19,9 @@ DB_CONFIG = {
     "autocommit": False,
 }
 
-PACKET_RETENTION_DAYS = max(1, int(os.getenv("PACKET_RETENTION_DAYS", "14")))
-DNS_RETENTION_DAYS = max(1, int(os.getenv("DNS_RETENTION_DAYS", "14")))
-STATS_RETENTION_DAYS = max(1, int(os.getenv("STATS_RETENTION_DAYS", "30")))
+PACKET_RETENTION_DAYS = max(1, int(os.getenv("PACKET_RETENTION_DAYS", "3")))
+DNS_RETENTION_DAYS = max(1, int(os.getenv("DNS_RETENTION_DAYS", "3")))
+STATS_RETENTION_DAYS = max(1, int(os.getenv("STATS_RETENTION_DAYS", "3")))
 RETENTION_INTERVAL_SECONDS = max(
     3600, int(os.getenv("RETENTION_INTERVAL_SECONDS", str(24 * 60 * 60)))
 )
@@ -35,6 +35,7 @@ RETENTION_TARGETS = (
     ("dns_records", "last_seen", DNS_RETENTION_DAYS),
     ("traffic_stats", "window_start", STATS_RETENTION_DAYS),
     ("host_traffic_stats", "window_start", STATS_RETENTION_DAYS),
+    ("host_destination_stats", "window_start", STATS_RETENTION_DAYS),
 )
 
 
