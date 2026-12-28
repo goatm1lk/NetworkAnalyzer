@@ -45,7 +45,7 @@ def backfill():
                     MAX(last_seen) AS last_seen
                 FROM (
                     SELECT
-                        DATE_FORMAT(captured_at, '%%Y-%%m-%%d %%H:%%i:00') AS bucket_start,
+                        DATE_FORMAT(captured_at, '%Y-%m-%d %H:%i:00') AS bucket_start,
                         iface,
                         src AS host_ip,
                         dst AS remote_ip,
@@ -53,14 +53,14 @@ def backfill():
                         captured_at AS last_seen
                     FROM packets
                     WHERE captured_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
-                      AND src LIKE '192.168.%%'
+                      AND src LIKE '192.168.%'
                       AND dst IS NOT NULL
                       AND dst <> src
 
                     UNION ALL
 
                     SELECT
-                        DATE_FORMAT(captured_at, '%%Y-%%m-%%d %%H:%%i:00') AS bucket_start,
+                        DATE_FORMAT(captured_at, '%Y-%m-%d %H:%i:00') AS bucket_start,
                         iface,
                         dst AS host_ip,
                         src AS remote_ip,
@@ -68,7 +68,7 @@ def backfill():
                         captured_at AS last_seen
                     FROM packets
                     WHERE captured_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
-                      AND dst LIKE '192.168.%%'
+                      AND dst LIKE '192.168.%'
                       AND src IS NOT NULL
                       AND src <> dst
                 ) AS host_remote_traffic
