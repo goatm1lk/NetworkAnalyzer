@@ -35,6 +35,7 @@ RETENTION_TARGETS = (
     ("dns_records", "last_seen", DNS_RETENTION_DAYS),
     ("traffic_stats", "window_start", STATS_RETENTION_DAYS),
     ("host_traffic_stats", "window_start", STATS_RETENTION_DAYS),
+    ("host_remote_ip_stats", "bucket_start", STATS_RETENTION_DAYS),
 )
 
 
