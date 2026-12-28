@@ -5,6 +5,7 @@ import threading
 from collections import defaultdict
 from dotenv import load_dotenv
 import pymysql
+from dashboard import invalidate_host_destination_cache
 
 
 load_dotenv()
@@ -63,6 +64,42 @@ def process_batch(conn, rows, last_packet_id):
             if totals["last_seen"] is None or captured_at > totals["last_seen"]:
                 totals["last_seen"] = captured_at
 
+    host_remote_aggregates = defaultdict(
+        lambda: {"packets": 0, "bytes": 0, "last_seen": None}
+    )
+    affected_host_keys = set()
+    for row in rows:
+        _, captured_at, iface, _, _, length, _, src, dst = row
+        bucket = captured_at.replace(second=0, microsecond=0)
+        if src and src.startswith("192.168.") and dst and src != dst:
+            key = (bucket, iface, src, dst)
+            totals = host_remote_aggregates[key]
+            totals["packets"] += 1
+            totals["bytes"] += int(length or 0)
+            totals["last_seen"] = max(totals["last_seen"] or captured_at, captured_at)
+            affected_host_keys.add((iface, src))
+        if dst and dst.startswith("192.168.") and src and src != dst:
+            key = (bucket, iface, dst, src)
+            totals = host_remote_aggregates[key]
+            totals["packets"] += 1
+            totals["bytes"] += int(length or 0)
+            totals["last_seen"] = max(totals["last_seen"] or captured_at, captured_at)
+            affected_host_keys.add((iface, dst))
+
+    host_remote_insert_sql = """
+        INSERT INTO host_remote_ip_stats
+            (bucket_start, iface, host_ip, remote_ip, packet_count, bytes_total, last_seen)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
+        ON DUPLICATE KEY UPDATE
+            packet_count = packet_count + VALUES(packet_count),
+            bytes_total = bytes_total + VALUES(bytes_total),
+            last_seen = GREATEST(last_seen, VALUES(last_seen))
+    """
+    host_remote_values = [
+        (bucket, iface, host_ip, remote_ip, totals["packets"], totals["bytes"], totals["last_seen"])
+        for (bucket, iface, host_ip, remote_ip), totals in host_remote_aggregates.items()
+    ]
+
     host_insert_sql = """
         INSERT INTO host_traffic_stats
             (window_start, iface, ip_address, packet_count, bytes_total, last_seen)
@@ -110,6 +147,8 @@ def process_batch(conn, rows, last_packet_id):
             cursor.executemany(insert_sql, values)
         if host_values:
             cursor.executemany(host_insert_sql, host_values)
+        if host_remote_values:
+            cursor.executemany(host_remote_insert_sql, host_remote_values)
 
         cursor.execute(
             """
@@ -122,6 +161,7 @@ def process_batch(conn, rows, last_packet_id):
         )
 
     conn.commit()
+    invalidate_host_destination_cache(affected_host_keys)
 
 
 def run_analytics(stop_event):
